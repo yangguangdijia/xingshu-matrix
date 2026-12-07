@@ -1,0 +1,36 @@
+name: Droid Auto Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: 'false'
+      - uses: Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274
+        with:
+          factory_api_key: ${{ secrets.FACTORY }}
+          automatic_review: 'true'
+          review_auto_triggers: 'opened,synchronize,reopened,ready_for_review'
+          automatic_security_review: 'false'
+          review_summary: 'comment'
+          review_check_run: 'false'
+          fail_on_severity: 'off'
+          fix_mode: 'off'
+          review_auto_resolve: 'false'
+          review_reactions: 'false'
+          include_suggestions: 'false'
+          include_agent_prompts: 'false'
