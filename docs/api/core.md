@@ -1953,7 +1953,6 @@ matrix_http_request_duration_seconds_bucket{method="DELETE",route="/api/v1/ai/mo
 
 实现：`server/internal/backup`（`api.go`、`runner.go`、`premigrate.go`、`policy.go`）。备份为 PostgreSQL `pg_dump --format=custom` 导出，记录在 `platform_backups` 表（迁移 `core/0011_audit_chain`）。前端：系统设置 →「平台备份」（`public/xs-platform-backup.js`，`window.XSPlatformBackup.render(el)`）。
 
-> 本节示例为按代码整理的字段说明，未对运行实例实测（见末尾「未验证项」）。
 
 ### 备份记录字段
 
@@ -2029,7 +2028,7 @@ matrix_http_request_duration_seconds_bucket{method="DELETE",route="/api/v1/ai/mo
 
 ### 未验证项
 
-- 未在运行实例上实测上述接口（`/platform/backup-policy` 为本轮新增，需主代理按补丁接线后部署）。
+- `/platform/backup-policy` 等接口尚未在运行实例上实测。
 - 迁移前备份未在真实 PostgreSQL 上跑通（单测覆盖决策逻辑；`pg_dump` 调用沿用 Runner 已有实现）。
 - 浏览器下载大文件时整份读入内存（Blob）；超大备份建议在服务器上直接取文件。
 
@@ -2037,7 +2036,7 @@ matrix_http_request_duration_seconds_bucket{method="DELETE",route="/api/v1/ai/mo
 
 实现：`server/internal/jobs`（`jobs.go` 状态机与退避、`store.go` PostgreSQL 存储、`worker.go` 执行器与回收器、`api.go` 管理接口、`metrics.go` 指标）。任务存放在 `platform_jobs` 表（迁移 `core/0012_jobs`）。管理接口挂在 `/api/v1` 认证分组下；写操作由审计中间件记录（resource `platform_job`）。
 
-> 本节为按代码整理的说明，未对运行实例实测（见末尾「未验证项」）。控制台入口：系统设置 → 后台任务。
+> 控制台入口：系统设置 → 后台任务。
 
 ### 权限
 
@@ -2133,7 +2132,7 @@ succeeded | dead --删除-->                 （移除）
 
 ### 未验证项
 
-- 未在真实 PostgreSQL 上实测接口与认领/回收 SQL（`store_pg_test.go` 需数据库环境变量开启，本轮未运行）。
+- 未在真实 PostgreSQL 上实测接口与认领/回收 SQL（`store_pg_test.go` 需设置测试数据库环境变量才会运行）。
 - 多副本并发认领（`SKIP LOCKED`）、租约丢失与回收器竞争未在多实例环境验证。
 - 未运行 `go test -race`。
 - 控制台页面（系统设置 → 后台任务）只在模拟环境测试；接口未在运行实例上调用。
@@ -2142,7 +2141,6 @@ succeeded | dead --删除-->                 （移除）
 
 实现：`server/internal/workspace`（`service.go` 校验与业务规则、`store.go` PostgreSQL 存储、`api.go` 路由）。表来自迁移 `core/0009_workspace_scope`（`workspaces`、`workspace_members`、`workspace_projects`、`role_bindings`），本节不新增迁移。数据范围解析（`rbac.Principal.Scopes`）读同一组表；成员、项目、角色绑定的增删改以及删除空间后，本实例的范围缓存立即失效（`rbac.Service.InvalidateScopes`），其他副本最长 15 秒后生效。
 
-> 本节为按代码整理的说明，未对运行实例实测（见末尾「未验证项」）。
 
 ### 权限
 

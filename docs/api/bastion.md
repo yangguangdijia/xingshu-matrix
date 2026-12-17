@@ -83,13 +83,13 @@ S3 配置不完整（有桶名但缺端点 / 密钥、端点不是 http(s) URL�
 
 ### 资产来源（`options.source`）
 
-| 来源 | 本轮状态 |
+| 来源 | 状态 |
 |---|---|
 | `手动` | 前端登记表单真实调用 `POST /bastion/assets` + `POST /bastion/accounts` |
-| `Agent 自动发现` | 需要 matrix-agent 上报接口，**本轮未联调**；登记时按手动写入并把来源记录在 `options.source` |
-| `K8s 同步` | 需要 Kubernetes API 同步，**本轮未联调** |
-| `云同步` | 需要云厂商 API，**本轮未联调** |
-| `批量导入` | CSV 导入接口**本轮未实现** |
+| `Agent 自动发现` | 需要 matrix-agent 上报接口，尚未联调；登记时按手动写入并把来源记录在 `options.source` |
+| `K8s 同步` | 需要 Kubernetes API 同步，尚未联调 |
+| `云同步` | 需要云厂商 API，尚未联调 |
+| `批量导入` | CSV 导入接口尚未实现 |
 
 来源只影响登记入口与展示，不改变资产表结构：后端始终按手动路径写入 `bastion_assets`。
 
@@ -138,7 +138,7 @@ S3 配置不完整（有桶名但缺端点 / 密钥、端点不是 http(s) URL�
 - `account_ids` 为空 = 这些资产下的全部账号。`expires_at` 为空 = 永久。
 ### PUT /bastion/rules/:id、DELETE /bastion/rules/:id — `bastion:manage`
 
-v1.27 起（资产授权，对应 JumpServer「资产授权」）请求体增加字段：
+v1.27 起（资产授权）请求体增加字段：
 
 | 字段 | 说明 |
 |---|---|
@@ -400,7 +400,7 @@ WebSocket（gorilla/websocket）。
 ```
 按 `priority` 升序取第一条命中的启用规则；`deny` 拒绝连接（403，原因写入登录日志），`allow` 放行，`review` 需审批后登录（见下节）；没有命中时放行（授权仍是必要条件）。`weekdays` 1=周一…7=周日，空 = 每天；`time_from > time_to` 表示跨午夜。时段按 `MATRIX_TZ`（默认 `Asia/Shanghai`，二进制内置时区库）判断。作用于 SSH Web 终端与数据库控制台（`/db/connect`、`/db/query`）。校验错误：`invalid ip range`、`time must be HH:MM`、`weekdays must be 1 (Mon) - 7 (Sun)`、`subject is required unless subject_type is all`、`exempt_minutes must be 0-10080`。
 
-### 登录审批与免签窗口（v1.29，迁移 `0007_acl_exempt`，对齐 JumpServer 5.1）
+### 登录审批与免签窗口（v1.29，迁移 `0007_acl_exempt`）
 - `exempt_minutes`（0–10080，仅 `action=review` 时保存，其他动作强制为 0）：审批通过后的免签窗口。
 - 命中 `review` 规则时：先查有效免审记录（同一用户 + 资产 + 系统账号，未撤销、未过期）→ 命中直接放行，请求审计 `detail` 带 `{"via":"exemption","exemption_id","acl_id","acl","expires_at"}`；未命中则以连接用户身份（`CreateOwned`，需 `bastion:connect`）提交审批单 `bastion.login`，本次连接 403，原因形如「登录 ACL「x」要求审批，已提交审批单 #12；通过后 60 分钟内免审」并写入登录日志。`payload`：`{acl_id, acl, asset_id, asset, account}`。
 - 去重（v1.34）：同一用户 + 规则 + 资产 + 系统账号已有**待处理**的 `bastion.login` 审批单时不再新建，本次连接仍 403，原因为「审批单 #N 仍在等待处理，未重复提交」；以 PostgreSQL advisory lock 串行化，并发重试也只产生一张。被拒绝 / 撤回后可重新提交。
@@ -487,20 +487,18 @@ SSH 会话使用 `XS.ws("/bastion/sessions/ssh/ws", {asset, account, cols, rows}
 前端用轻量屏幕模型渲染（剥离 ANSI、处理 `
 ` 覆盖 / `` 退格 / 整屏清除），不引入 xterm 运行时依赖；颜色与光标寻址不还原。
 
-## 本轮验证边界（重要）
+## 已知限制
 
-以下项目**本轮未验证**，文档与界面都不得声称已联调：
+以下场景尚未在真实环境联调：
 
 - 真实 PostgreSQL 上的 `0002_asset_options` 迁移、资产/授权/审计 SQL 查询；
 - 真实 SSH 目标主机的连接、TOFU 主机指纹校验与命令过滤；
-- 真实 guacd 的 RDP / VNC 代理；
+- RDP / VNC 图形会话（暂未开放，接口返回 501）；
 - Prometheus、日志、链路、Jenkins、Kafka 与真实 SSO。
-
-已在本轮验证：`go test ./...`、`go vet ./...`、前端脚本解析、`git diff --check`、静态预览下的登录/改密/资产表单/终端空态交互。
 
 界面约束：未接入后端时，资产与审计页显示"静态示例数据"提示；`live` 模式下未接入后端的子页（账号、授权策略、命令过滤、审计、脱敏、数据库）同样标注，避免把演示数据当成生产状态。
 
-### v1.27（JumpServer 结构补全）验证边界
+### v1.27 资产结构相关的测试范围
 
 - 已验证：`go test ./internal/modules/bastion/`（改密流程用假 SSH 主机 / 假存储覆盖成功、旧密码可用回滚、新密码已生效、新旧都失败、主机不可达、保存失败、提交失败、跳过；SQL 执行器分级路由、禁止语句不执行、无审批服务拒绝、只读结果脱敏与行数上限；登录 ACL 匹配与输入校验；授权合并、过滤规则 allow 短路）、`go vet`、`gofmt -l`、前端 `node --check`。
-- **未验证**：0006 迁移在真实 PostgreSQL 上执行；节点递归授权 SQL、总览统计 SQL、用户组主体匹配；真实 MySQL / PostgreSQL 的只读事务、超时与审批后执行；真实主机上的 `passwd` / `chpasswd` 改密；Web 终端 `approval` 消息在浏览器中的展示（需要应用 index.html 补丁）；跨实例的命令审批等待。
+- 尚未联调：0006 迁移在真实 PostgreSQL 上执行；节点递归授权 SQL、总览统计 SQL、用户组主体匹配；真实 MySQL / PostgreSQL 的只读事务、超时与审批后执行；真实主机上的 `passwd` / `chpasswd` 改密；Web 终端 `approval` 消息在浏览器中的展示；跨实例的命令审批等待。

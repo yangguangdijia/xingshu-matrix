@@ -6,7 +6,7 @@ package devcenter
 //   - cicd_runs.branch       分支名中的 REQ-<id> / BUG-<id>（如 feature/REQ-12-login）→ run + commit 关联；
 //   - cicd_webhook_deliveries.ref + commit_sha  推送到任意分支的记录（含未触发构建的特性分支推送，保留 7 天）→ commit 关联；
 //   - commits JSONB 列（cicd_runs / cicd_webhook_deliveries，若存在）  提交说明中的编号 → commit + run 关联。
-//     基线的 cicd 模块不保存提交说明与合并请求标题；见 /workspace/work/briefs/v132/vs-trace.cicd-commits.patch 的建议补丁。
+//     commits 列由 cicd 迁移 0011_commits 提供；未执行该迁移时只按分支名与推送记录关联。
 //   - 传递：commit 关联 → 同 sha 的构建（run）；run 关联 → 由该构建发布（或镜像标签一致）的 cicd_releases（release + env）。
 // 触发：GET .../trace 惰性触发（单条目，60 秒节流）；后台每 5 分钟全量扫描最近 90 天（Start 启动，随 ctx 退出）。
 

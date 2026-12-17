@@ -1,4 +1,4 @@
-/* 卡片式拓扑（参照 Rainbond / ACK One 拓扑）：点阵画布 + 卡片节点 + 从左到右分层 + 贝塞尔曲线连线，异常链路标红。
+/* 卡片式拓扑：点阵画布 + 卡片节点 + 从左到右分层 + 贝塞尔曲线连线，异常链路标红。
  *   XSTopoCanvas.render(host, graph, opts)   通用渲染器（tree / dag 两种布局，拖拽平移、滚轮缩放、适应画布）
  *   XSAppTopology.render(el, page, ctx)      网络 › 服务链路：入口 → 组件（工作负载 + Service）→ 依赖组件
  *       依赖来源：OpenTelemetry trace 调用边（有数据源时）+ 工作负载注解 xingshu.io/depends-on（声明式依赖）

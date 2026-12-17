@@ -18,7 +18,7 @@ import (
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
-// MaskRule 是一条终端输出脱敏规则（JumpServer「数据脱敏」的终端场景）。
+// MaskRule 是一条终端输出脱敏规则（终端场景）。
 type MaskRule struct {
 	ID          int64     `db:"id" json:"id"`
 	Name        string    `db:"name" json:"name"`

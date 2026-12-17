@@ -358,7 +358,7 @@ func (m *Module) doraTableExists(ctx context.Context, name string) bool {
 	return ok
 }
 
-// doraValueStreamLinks 判断 devcenter_links 是否已是价值流结构（vs-trace 的 0004 迁移：item_type/kind/ref/occurred_at）。
+// doraValueStreamLinks 判断 devcenter_links 是否已是价值流结构（devcenter 迁移 0004_value_stream：item_type/kind/ref/occurred_at）。
 func (m *Module) doraValueStreamLinks(ctx context.Context) bool {
 	var n int
 	err := m.d.DB.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns

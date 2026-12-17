@@ -333,7 +333,7 @@
     return out.join("\n");
   };
 
-  // 默认前景 / 背景（浅色主题终端区仍用深底，与 KubeSphere 控制台一致）
+  // 默认前景 / 背景（浅色主题下终端区仍用深色背景）
   Terminal.prototype.styleOf = function (a) {
     var fg = a.fg, bg = a.bg, css = "";
     if (a.inverse) { var t = fg; fg = bg || "#d1d5db"; bg = t || "#0d1117"; }

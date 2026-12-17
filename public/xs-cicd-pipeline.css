@@ -105,7 +105,7 @@
   .x-cicd-section, .x-cicd-history { padding: 12px; }
 }
 
-/* 2026-11-03 对标 KubeSphere DevOps：列表统计、阶段图、编辑器模式切换 */
+/* 流水线：列表统计、阶段图、编辑器模式切换 */
 .x-cicd-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
 .x-cicd-kpis > div { background: #fff; border: 1px solid var(--x-line); border-radius: 8px; padding: 14px 18px; display: flex; flex-direction: column; gap: 4px; }
 .x-cicd-kpis span { font-size: 12px; color: var(--x-sub); }

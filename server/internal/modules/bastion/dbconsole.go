@@ -1,6 +1,6 @@
 package bastion
 
-// 数据库控制台（对应 JumpServer 工作台「数据库连接」+ 工单「SQL 审核」）。
+// 数据库控制台（数据库连接与 SQL 工单审核）。
 //
 // 对 MySQL / PostgreSQL 资产按 ClassifySQL 分级路由：
 //   read      → 在数据库只读事务中执行，限制返回行数与超时，结果按脱敏规则替换后返回；

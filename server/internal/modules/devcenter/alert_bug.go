@@ -7,7 +7,7 @@ package devcenter
 //   - 通过 insertItem（与普通创建缺陷同一路径，含创建记录）写入缺陷，data.source 记录来源告警，
 //     data.suspect_releases 记录可疑发布；
 //   - 幂等：同一告警已转过缺陷时直接返回该缺陷并带 existing:true；并发请求用 PostgreSQL 会话级咨询锁串行；
-//   - devcenter_links 已是价值流结构（vs-trace 的 0004 迁移）时，追加一条 kind=alert 的自动关联（尽力而为）。
+//   - devcenter_links 已是价值流结构（devcenter 迁移 0004_value_stream）时，追加一条 kind=alert 的自动关联（尽力而为）。
 //
 // 扩展（契约之外、向后兼容）：
 //   - dry_run:true 只返回预览（标题、可疑发布、是否已存在），不创建，供前端确认框展示；

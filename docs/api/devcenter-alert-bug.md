@@ -1,7 +1,6 @@
 # 研发中心 · 告警转缺陷（v1.32）
 
 > 实现：server/internal/modules/devcenter/alert_bug.go；前端 public/xs-alert2bug.js（window.XSAlert2Bug）。
-> 本节可由主代理合并进 automation-devcenter.md 的研发中心部分。
 
 ## POST /api/v1/devcenter/bugs/from-alert
 
@@ -35,9 +34,9 @@
 
 幂等：按 `devcenter_bugs.data->'source'->>'alert_id'` 查找；同一告警的并发请求以 PostgreSQL 会话级咨询锁串行化。
 
-关联：devcenter_links 已是价值流结构（含 item_type/ref/occurred_at/source 等列，vs-trace 的 0004 迁移）时，写入一条
+关联：devcenter_links 已是价值流结构（含 item_type/ref/occurred_at/source 等列，devcenter 迁移 0004_value_stream）时，写入一条
 `item_type='bug', kind='alert', ref=<alert_id>, url=#/observe/events/<id>, source='auto'`，ON CONFLICT DO NOTHING；失败只记日志，不影响创建。
 
 错误：400/422 请求格式或 alert_id 缺失（「请指定要转为缺陷的告警」）；403 无权限；404 告警不存在（「告警不存在或已被清理」）/ 故障无关联告警；500 其他。
 
-未验证：真实 PostgreSQL 下的整体流程（无测试库）、与 vs-trace 0004 迁移的列与 item_type 取值对齐。
+未验证：真实 PostgreSQL 下的整体流程（无测试库）、与 0004_value_stream 迁移的列与 item_type 取值是否一致。

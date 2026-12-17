@@ -1,5 +1,5 @@
 /*
- * 星枢 Matrix 堡垒机：AI 辅助起草命令过滤规则（对齐 JumpServer 5.1）。
+ * 星枢 Matrix 堡垒机：AI 辅助起草命令过滤规则。
  * 用法：window.XSBastionAIDraft.open({ onApply: function (draft) { ... } })
  * 抽屉表单填写描述与「应拦截 / 应放行」样例，调用 POST /bastion/command-filters/ai-draft，
  * 展示后端校验结果与样例预览；点「采用」把草稿交给调用方（通常回填新建规则表单），本组件不落库。

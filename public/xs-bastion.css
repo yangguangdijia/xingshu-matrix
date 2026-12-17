@@ -59,7 +59,7 @@
 .x-btn--danger:hover { background: #b92424; }
 .x-act--danger { color: #d43030; }
 @media (max-width: 1100px) { .xb-split { grid-template-columns: 1fr; } .xb-tree { position: static; } .xb-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-/* 堡垒机：JumpServer 结构补全（xs-bastion-admin.js / xs-bastion-ops.js） */
+/* 堡垒机：资产结构补全（xs-bastion-admin.js / xs-bastion-ops.js） */
 .xb-tree-h { display: flex; align-items: center; justify-content: space-between; }
 .xb-tree-h .x-act { min-height: 24px; font-size: 12px; color: #1664ff; }
 .xb-node-row { position: relative; display: flex; align-items: center; }

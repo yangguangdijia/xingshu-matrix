@@ -6,7 +6,7 @@
 - 存储：PostgreSQL（元数据、权限、审计，以及后台任务队列：`FOR UPDATE SKIP LOCKED` 认领、advisory lock 防重）、Redis（可选：健康检查与缓存）、MinIO/S3 或 NFS（堡垒机录像、制品）。
   > 规划中：Redis 分布式会话与限流、外部 KMS（当前为 AES-256-GCM 主密钥）。
 - 执行面：
-  - K8s 集群：直连 kubeconfig（client-go）或在集群内装 `matrix-cluster-agent`，通过反向 WebSocket 隧道连回平台（适合内网/NAT 集群，Rancher 同思路）。
+  - K8s 集群：直连 kubeconfig（client-go）或在集群内装 `matrix-cluster-agent`，通过反向 WebSocket 隧道连回平台（适合内网/NAT 集群）。
   - 物理机/虚拟机：`matrix-agent`（Go 单文件，systemd 运行），一行命令安装，WebSocket 长连接回平台；负责心跳、上报主机信息、执行命令/脚本、文件分发、日志采集配置。无 Agent 时走堡垒机 SSH。
 - 所有写操作：RBAC 校验 → 生产环境走审批 → 下发 → 记录审计 → 结果回写。
 

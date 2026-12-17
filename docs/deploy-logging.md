@@ -101,7 +101,7 @@ ES 输出开启了 `Replace_Dots`，Pod 标签中的 `.` 会替换为 `_`；平�
 
 ## 未验证
 
-- 未在真实集群执行 `kubectl apply --dry-run=server` 或实际部署（沙箱 k3s 当时未运行，未启动）；未验证 kubernetes 过滤器在真实集群取元数据、RBAC 权限是否足够、只读挂载下 Docker 运行时节点的软链接解析。
+- 未在真实集群执行 `kubectl apply --dry-run=server` 或实际部署；未验证 kubernetes 过滤器在真实集群取元数据、RBAC 权限是否足够、只读挂载下 Docker 运行时节点的软链接解析。
 - 未在平台日志页端到端查询（数据源配置、中央数据源集群标签值映射）。
 - Elasticsearch 输出只做了配置语法校验，未连接真实 ES；`cluster.keyword` 的建议基于 ES 默认动态映射，未实测。
 - Loki 的保留期清理（compactor）、PVC 扩容、重启后数据保留未实测；单副本无高可用。

@@ -95,7 +95,7 @@ v1.26 起各资源有固定状态集合，写入时校验（`GET /devcenter/meta
 
 前端：`public/xs-dora.js`（`window.XSDora.render(el)`），路由 `#/project/dora`「交付效能」。
 
-未验证：未在真实 PostgreSQL 上跑过 SQL（纯计算函数有单测）；`devcenter_links` 价值流结构由 vs-trace 的 0004 迁移提供，联调前 `basis` 只会是 `run`/`none`；故障按应用名匹配 `service` 为近似。
+未验证：未在真实 PostgreSQL 上跑过 SQL（纯计算函数有单测）；`devcenter_links` 价值流结构由 devcenter 迁移 0004_value_stream 提供，该迁移未执行时 `basis` 只会是 `run`/`none`；故障按应用名匹配 `service` 为近似。
 
 ### 交付价值流：追踪、关联与发布说明（v1.32）
 
@@ -135,7 +135,7 @@ v1.26 起各资源有固定状态集合，写入时校验（`GET /devcenter/meta
 审计：手工关联的新增 / 解除由审计中间件记录，资源 `devcenter_link`，详情含 `item_type,item_id,kind,ref,source`。
 
 未验证 / 依赖：
-- 基线 cicd 不保存提交说明与合并请求标题（只有分支名、sha）。建议补丁 `briefs/v132/vs-trace.cicd-commits.patch`（未应用）：cicd 迁移新增 `cicd_runs.commits`、`cicd_webhook_deliveries.commits`（JSONB，最近 20 条 `{sha,message,author,url}`），推送 webhook 写入；本模块检测到该列即自动使用。合并请求事件目前不处理，`kind=mr` 只能手工关联。
+- 提交说明来自 cicd 迁移 `0011_commits`：新增 `cicd_runs.commits`、`cicd_webhook_deliveries.commits`（JSONB，最近 20 条 `{sha,message,author,url}`），推送 webhook 写入；本模块检测到该列即自动使用，未执行该迁移时只能按分支名关联。合并请求事件目前不处理，`kind=mr` 只能手工关联。
 - 推送记录只保留 7 天：后台扫描每 5 分钟一次，建立的关联长期保留；服务停机超过 7 天期间的特性分支推送会丢失。
 - 环境“已上线”按发布时间线性推进近似判断，不比对 git 祖先关系。
 - SQL 已在本地临时 PostgreSQL 上跑过集成测试（`TestTracePostgres`，cicd 表为最小化建表）；未在真实集群数据上验证。

@@ -1,6 +1,6 @@
 package devcenter
 
-// 交付价值流（v1.32 vs-trace）：需求 / 缺陷 ↔ 提交、合并请求、构建、发布、告警。
+// 交付价值流：需求 / 缺陷 ↔ 提交、合并请求、构建、发布、告警。
 //
 //   GET    /devcenter/{requirements|bugs}/:id/trace     价值流追踪（devcenter:read）
 //   POST   /devcenter/{requirements|bugs}/:id/links     手工关联（devcenter:manage，source=manual）

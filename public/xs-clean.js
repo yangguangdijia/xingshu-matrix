@@ -15,7 +15,7 @@
   }).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener("DOMContentLoaded", function () { scan(); });
 })();
-/* 未选择集群时默认选中第一个已接入集群（与 KubeSphere 默认进入集群一致），避免每页都提示「请选择集群」 */
+/* 未选择集群时默认选中第一个已接入集群，避免每页都提示「请选择集群」 */
 (function () {
   var tried = false;
   function pick() {

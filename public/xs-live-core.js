@@ -1425,7 +1425,7 @@
   }
 
   /* ================================================================
-   * 5. 总览 #/sre —— 参考 KubeSphere「集群状态」重做
+   * 5. 总览 #/sre —— 集群状态
    *    数据：/clusters、/nodes(含 metrics-server usage)、/workloads/pods、
    *    /namespaces、/workloads/deployments、/network/services、/storage/claims、
    *    /events(Warning)、/components、/observability/alerts、/platform/notices；

@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Data scopes (v1.29): KubeSphere-style 企业空间 → 项目 → 成员 on top of the
+// Data scopes (v1.29): 企业空间 → 项目 → 成员 on top of the
 // existing permission + environment model.
 //
 // Compatibility contract:

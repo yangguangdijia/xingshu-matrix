@@ -1,4 +1,4 @@
-/* 平台管理 → 企业空间（KubeSphere 式：企业空间 → 项目 → 成员）。调用 v1.30 企业空间接口契约：
+/* 平台管理 → 企业空间（企业空间 → 项目 → 成员）。调用 v1.30 企业空间接口契约：
  *   空间        GET/POST /workspaces；GET/PUT/DELETE /workspaces/:id（删除 body {confirm_name}）
  *   成员        GET/POST /workspaces/:id/members {user_id|group_id, role}；PUT/DELETE /workspaces/:id/members/:mid
  *   项目        GET/POST /workspaces/:id/projects {cluster_id, namespace}；DELETE /workspaces/:id/projects/:pid

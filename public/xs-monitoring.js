@@ -1,4 +1,4 @@
-/* 监控面板（参照 KubeSphere「集群监控 / 应用资源」）。数据全部来自已绑定的 Prometheus：
+/* 监控面板（集群监控 / 应用资源）。数据全部来自已绑定的 Prometheus：
  *   GET /observability/prometheus/:id/query        即时查询
  *   GET /observability/prometheus/:id/query_range  区间查询
  * 标签页：集群资源 · 节点 · 工作负载 · API Server。全局时间范围与自动刷新。

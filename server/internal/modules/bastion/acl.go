@@ -1,6 +1,6 @@
 package bastion
 
-// 登录 ACL（对应 JumpServer「连接 ACL / 登录 ACL」）：
+// 登录 ACL：
 // 按用户 / 角色 / 用户组、资产、来源 IP、星期与时段控制经堡垒机连接资产（SSH 终端与数据库控制台）。
 // 规则按 priority 从小到大匹配，第一条命中的规则决定 allow / deny / review；没有规则命中时放行（与授权规则叠加，授权仍是必要条件）。
 // review（需审批后登录）：先查同一用户 + 资产 + 账号的有效免审记录，命中直接放行（via=exemption）；

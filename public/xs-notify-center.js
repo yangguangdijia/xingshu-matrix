@@ -2,7 +2,7 @@
   "use strict";
   /*
    * 通知渠道（通知中心）：渠道 / 订阅规则 / 消息模板 / 发送记录 / 通知安全。
-   * 对标夜莺、KubeSphere 的通知管理。实时模式下由「监控告警 → 通知渠道」页面调用：
+   * 通知管理。实时模式下由「监控告警 → 通知渠道」页面调用：
    *   window.XSNotifyCenter.render(el)
    * 依赖：root.XS.api（接口）、XSFormKit（表单）、XSChannelForm（渠道表单）、全局 dlg / closeAll / k8Confirm（对话框）。
    */
