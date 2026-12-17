@@ -139,7 +139,7 @@ matrix-server (Go)
 { "code": 0, "message": "ok", "data": { }, "request_id": "..." }
 ```
 
-- 认证：`Authorization: Bearer <access_token>`；WebSocket 可用 `?access_token=`。
+- 认证：`Authorization: Bearer <access_token>`。WebSocket 先调用 `POST /api/v1/auth/ws-ticket` 换取 30 秒内有效、只能用一次的票据，再以 `?ticket=` 连接；堡垒机终端默认拒绝 `?access_token=`，兼容旧脚本可设 `MATRIX_BASTION_WS_ACCESS_TOKEN=true`。
 - 分页：`page`、`page_size`，返回 `{items, total, page, page_size}`。
 - 需要审批：HTTP 202，`code = 40304`，`data` 为审批单。
 - 首次登录未改密：403 / `40301`，仅放行改密接口。

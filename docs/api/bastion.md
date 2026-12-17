@@ -24,8 +24,22 @@
 | `MATRIX_GUACD_ADDR` | `127.0.0.1:4822` | guacd 地址，仅用于健康检查 |
 | `MATRIX_BASTION_RECORDING_STORAGE_ID` | （空） | 录像卷标识，必须与录像目录下 `.matrix-bastion-storage-id` 文件内容一致；未配置时拒绝 SSH 连接（不录像就不允许连接） |
 | `MATRIX_BASTION_RECORDING_MODE` | （空） | 设为 `local` 时允许录像目录不在 NFS 上，**仅限单副本部署**；多副本必须使用共享 NFS，否则会话被其它副本接管后录像不完整。目录不能是组 / 全局可写 |
+| `MATRIX_BASTION_WS_ACCESS_TOKEN` | （空，关闭） | v1.34：设为 `true` 时仍允许 WebSocket 用 `?access_token=` 认证（旧前端兼容）；默认只接受平台一次性票据 `?ticket=` 或 `Authorization` 头 |
+| `MATRIX_BASTION_FILE_MAX_MB` | `100` | v1.34：文件面板单文件上传 / 下载上限（MB）；堡垒机设置 `file_transfer_max_mb` 优先 |
+| `MATRIX_BASTION_S3_BUCKET` | （空，不启用） | v1.34：设置后会话结束时把录像归档到 S3 兼容对象存储（AWS S3 / MinIO / 云 OSS 的 S3 接口）；未设置时录像只在本地 / NFS |
+| `MATRIX_BASTION_S3_ENDPOINT` | — | 启用时必填，`http(s)://host[:port]`，如 `http://minio:9000` |
+| `MATRIX_BASTION_S3_ACCESS_KEY` / `_SECRET_KEY` | — | 启用时必填；`_SESSION_TOKEN` 可选（临时凭证） |
+| `MATRIX_BASTION_S3_REGION` | `us-east-1` | SigV4 签名区域 |
+| `MATRIX_BASTION_S3_PREFIX` | `bastion-recordings/` | 对象键前缀；键为 `<prefix><yyyy/mm/dd>/<会话ID>-<fence>.cast` |
+| `MATRIX_BASTION_S3_PATH_STYLE` | `true` | `false` 时用虚拟主机风格 `<bucket>.<host>` |
+| `MATRIX_BASTION_S3_PRESIGN_SECONDS` | `300` | 预签名下载有效期，1–604800 |
+| `MATRIX_BASTION_S3_DELETE_LOCAL` | `false` | `true` 时上传成功后删除本地录像（默认保留本地副本，NFS 仍是录像能否开始的前提） |
 
-## 数据表（迁移 `0001_init.up.sql` … `0008_approval_timeout.up.sql`；`*.down.sql` 仅供人工回滚，迁移器不执行）
+S3 配置不完整（有桶名但缺端点 / 密钥、端点不是 http(s) URL、有效期越界）时启动日志告警并**不启用**，录像照旧留在本地。上传失败只记日志，本地副本保留，下载照常走本地。
+
+多实例：配置了 Redis 时用 Redis pub/sub，否则用 PostgreSQL `LISTEN/NOTIFY` 作为会话消息总线（强制中断立即通知会话所在实例；跨实例旁观转发输出）。总线断开时每 3 秒重连，强制中断仍由数据库租约心跳兜底。
+
+## 数据表（迁移 `0001_init.up.sql` … `0009_bastion_complete.up.sql`；`*.down.sql` 仅供人工回滚，迁移器不执行）
 
 `bastion_assets`（含 `options JSONB`）、`bastion_accounts`（`secret_enc`/`passphrase_enc` 用 `d.Crypto` AES-256-GCM 加密）、`bastion_rules`、`bastion_filters`、`bastion_sessions`、`bastion_commands`。
 
@@ -34,6 +48,8 @@
 `0006_jumpserver_layout.up.sql`（全部增量）：`bastion_nodes`（资产树）、`bastion_platforms`（内置 Linux / Unix / Windows / MySQL / PostgreSQL）、`bastion_assets.node_id / platform_id`（已有 SSH 资产回填为 Linux 平台）、`bastion_accounts.verify_status / verify_message / verified_at`、`bastion_rules.node_ids / actions / starts_at` 与主体类型 `group`、`bastion_filters.group_name / asset_ids` 与动作 `allow`、`bastion_login_acls`、`bastion_login_logs`、`bastion_db_queries`。
 
 `0008_approval_timeout.up.sql`（v1.30）：`bastion_filters.approval_timeout_minutes INT NOT NULL DEFAULT 0`，约束 0–1440（0 = 使用全局默认）；回滚见 `0008_approval_timeout.down.sql`。
+
+`0009_bastion_complete.up.sql`（v1.34，全部增量）：`bastion_exec_approvals`（非交互执行审批单兑现记录，`ticket_id` 主键保证只能兑现一次）、`bastion_file_transfers`（文件传输审计）、`bastion_session_watches`（旁观记录）、`bastion_sessions.recording_object`（对象存储键，空表示未归档）与 `recording_format`（默认 `asciicast`）。WebSocket 票据复用平台表 `ws_tickets`（核心迁移 `0010_platform_hardening`），堡垒机不另建表。
 
 `0002_asset_options.up.sql` 用 `ADD COLUMN IF NOT EXISTS` 增加 `options JSONB NOT NULL DEFAULT '{}'::jsonb`，对已有数据向后兼容：老行读出 `{}`，写回时整对象覆盖。
 
@@ -205,12 +221,15 @@ SSH 会话输出在**发送到浏览器、写入录像之前**按规则做正则
 
 ## SSH Web 终端
 
-### GET /bastion/sessions/ssh/ws?asset=1&account=3&cols=120&rows=32&access_token=<JWT> — `bastion:connect`
+### GET /bastion/sessions/ssh/ws?asset=1&account=3&cols=120&rows=32&ticket=<一次性票据> — `bastion:connect`
 
 WebSocket（gorilla/websocket）。
 
-**认证**：路由挂在已认证组上，核心 auth 中间件接受 `Authorization: Bearer <token>` 或查询参数 **`access_token=`**（浏览器 WebSocket 无法设置请求头，前端请用 `access_token`）。
-注意：简报中设想的 `?token=` 以及 `Sec-WebSocket-Protocol` 传 token **未实现**——`d.Public` 上的中间件不会作用于已认证组的路由，且模块不可修改核心 auth；如需支持须在核心 `auth.Middleware` 增加读取逻辑。服务端声明子协议 `xterm`（客户端可选传）。
+**认证（v1.34 起）**：浏览器先用正常的 Bearer 认证调用平台接口 `POST /api/v1/auth/ws-ticket` 换取一张 **30 秒有效、只能使用一次** 的票据（响应 `{ticket, expires_in, expires_at}`），再在 WebSocket URL 上带 `?ticket=`。票据由平台中间件 `platformops.WSTicketAuth` 在认证中间件之前兑现：原子删除（并发只有一个能兑现）、过期拒绝、重新校验原登录会话（已注销的会话不能借未用的票据复活）、从 URL 中移除票据并改写为 `Authorization` 头。数据库只存票据的 SHA-256 摘要。票据只发给页面登录会话；API Token 调用方直接用 `Authorization` 头。
+
+旧的 `?access_token=` 方式默认**拒绝**（HTTP 401，提示改用票据），可用 `MATRIX_BASTION_WS_ACCESS_TOKEN=true` 临时打开。适用于本模块全部 WebSocket（SSH 终端、旁观）。服务端声明子协议 `xterm`（客户端可选传）。
+
+前端（`XS.wsConnect`）自动换票；换票失败时回退到旧方式（若兼容开关关闭会被拒绝，终端显示"连接被拒绝"）。
 
 **消息协议（JSON 文本帧）**
 ```json
@@ -241,6 +260,52 @@ WebSocket（gorilla/websocket）。
    - 每条命令写入 `bastion_commands(session_id, command, action, rule_id)`。
 6. 每 30s 发送 WebSocket ping；任一端断开或被强制断开后，更新会话 `status`（closed / killed / failed）、`ended_at`、`recording_path`。
 
+## 文件面板（SFTP，v1.34）
+
+文件操作绑定在**调用者本人的在线 SSH 会话**上（`:id` 为会话 ID，会话须 `active` 且租约有效），并要求该资产 / 账号的授权动作包含 `upload` 或 `download`（列目录任一即可；上传 / 新建目录 / 重命名 / 删除需 `upload`；下载需 `download`）。会话在本实例时复用其 SSH 连接开 `sftp` 子系统；在其他实例时单独建立一次 SSH 连接（同样做主机指纹校验）。SFTP v3 客户端为自写（`sftp.go`），不引入第三方依赖。
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /bastion/sessions/:id/files?path=` | 列目录（空 `path` 为登录用户家目录）；返回 `{path, items[{name,size,mode,mod_time,is_dir,is_link,perm}], truncated, max_bytes}`，目录在前，最多 2000 项 |
+| `GET /bastion/sessions/:id/files/download?path=` | 下载（流式，超过上限中止） |
+| `POST /bastion/sessions/:id/files/upload?path=<目录>&overwrite=true` | `multipart/form-data`，字段 `file`（可多个）；默认不覆盖已存在的文件 |
+| `POST /bastion/sessions/:id/files/mkdir` | `{"path":"/home/ops/new"}` |
+| `POST /bastion/sessions/:id/files/rename` | `{"path":"/a","to":"/b"}` |
+| `POST /bastion/sessions/:id/files/remove` | `{"path":"/a"}`（目录须为空） |
+
+每次操作写一条 `bastion_file_transfers`（成功 / 失败 / 拒绝都记），成功的上传 / 下载记录 SHA-256 与大小；同时写平台审计日志。单文件上限：堡垒机设置 `file_transfer_max_mb` > `MATRIX_BASTION_FILE_MAX_MB` > 100 MB。
+
+### GET /bastion/file-transfers — `bastion:audit`
+分页；筛选 `q`（用户 / 资产 / 路径）、`operation`（upload|download|mkdir|rename|remove）、`status`（success|failed|denied）、`session_id`。
+### GET /bastion/file-transfers/:id/sha256 — `bastion:audit`
+以 `sha256sum` 格式下载该记录的文件哈希（`<sha256>  <文件名>\n`），便于事后比对。
+
+## 在线会话与旁观（v1.34）
+
+### GET /bastion/sessions/online — `bastion:audit`
+跨实例在线会话（以数据库租约为准），每项 `{session, watchers, owner_local}`，并返回当前消息总线 `bus`（`redis|postgres|none`）。
+### GET /bastion/sessions/:id/watch/ws — `bastion:audit`（WebSocket，`?ticket=`）
+只读旁观：先回放最近 64 KiB（脱敏后）输出与当前终端尺寸，然后实时推送 `output` / `resize`，会话结束推 `closed`。客户端发来的任何消息都被丢弃。会话在其他实例时经消息总线转发（未配置总线时返回 `error`）。每次旁观写 `bastion_session_watches`（开始 / 结束）与平台审计。
+### GET /bastion/sessions/:id/watches — `bastion:audit`
+该会话的旁观记录。
+
+## 非交互执行（v1.34，供 Warden / 自动化）
+
+### POST /bastion/exec — `bastion:connect`（API Token / 服务账号可调用）
+```json
+{"asset_id":5,"account_id":9,"command":"systemctl status nginx","timeout_seconds":60,"reason":"warden case #12","approval_ticket_id":0}
+```
+全部复用 `RemoteExec`：资产授权、环境范围、登录 ACL、命令过滤、输出脱敏与 256 KiB 截断、会话录像（录像不可用则拒绝）与命令审计、退出码。返回 `{status: ok|blocked|pending_approval, exit_code（非 ok 时为 null）, output, truncated, session_id, blocked, approval_ticket_id, approval_status, duration_ms}`。`timeout_seconds` 0–1800（0 用默认）。
+
+命中 `approve` 规则时自动提交命令审批单（`bastion.command`，载荷带 `mode=exec`、账号与命令 SHA-256），返回 `approval_status=pending` 与单号，不执行；审批通过后用**同一用户、同一资产 / 账号、同一命令**（首尾空白不计）带 `approval_ticket_id` 重试即执行。审批单只能兑现一次：在真正执行前原子写入 `bastion_exec_approvals`，并发的两次重试只有一次会执行；交互式终端提交的审批单不能用于非交互执行。
+### GET /bastion/exec/approvals/:id — `bastion:connect`
+本人提交的执行审批单状态 `{id, status, approver, comment, used}`。
+### MCP / AI 工具 `bastion_exec`
+参数同上。工具设置了 `RequiresConfirmation`：AI 对话中调用会暂停并等待用户确认；外部 MCP 客户端调用只生成待确认记录并返回 `status=pending_confirmation` 与确认地址（`POST /api/v1/ai/tool-calls/:id/confirm`），由该用户登录平台确认后才以其身份执行，执行时仍按上述授权 / 过滤 / 审批规则处理。
+
+## 图形会话（RDP / VNC，未开放）
+`GET /bastion/sessions/guac/ws` 目前固定返回 **501**；guacd 只做健康检查（`GET /bastion/guacd/health`）。前端不显示图形会话入口。
+
 ## 会话审计
 
 ### GET /bastion/sessions — `bastion:audit`
@@ -248,6 +313,9 @@ WebSocket（gorilla/websocket）。
 ```json
 {"items":[{"id":12,"user_id":1,"username":"admin","asset_id":1,"asset_name":"web-01","account_id":3,"account_user":"root","protocol":"ssh","client_ip":"10.1.2.3","status":"closed","error":"","started_at":"...","ended_at":"...","has_recording":true}],"total":1,"page":1,"size":20}
 ```
+
+### GET /bastion/sessions/:id/recording/url — `bastion:audit`（v1.34）
+录像已归档到对象存储时返回 `{source:"s3", url:<预签名 GET>, expires_in}`；否则 `{source:"local", url:"/api/v1/bastion/sessions/:id/recording"}`。`GET /bastion/sessions/:id/recording` 在本地副本已删除而对象存在时 302 跳转到预签名地址。
 
 ### GET /bastion/sessions/:id — `bastion:audit`
 ```json
@@ -335,6 +403,7 @@ WebSocket（gorilla/websocket）。
 ### 登录审批与免签窗口（v1.29，迁移 `0007_acl_exempt`，对齐 JumpServer 5.1）
 - `exempt_minutes`（0–10080，仅 `action=review` 时保存，其他动作强制为 0）：审批通过后的免签窗口。
 - 命中 `review` 规则时：先查有效免审记录（同一用户 + 资产 + 系统账号，未撤销、未过期）→ 命中直接放行，请求审计 `detail` 带 `{"via":"exemption","exemption_id","acl_id","acl","expires_at"}`；未命中则以连接用户身份（`CreateOwned`，需 `bastion:connect`）提交审批单 `bastion.login`，本次连接 403，原因形如「登录 ACL「x」要求审批，已提交审批单 #12；通过后 60 分钟内免审」并写入登录日志。`payload`：`{acl_id, acl, asset_id, asset, account}`。
+- 去重（v1.34）：同一用户 + 规则 + 资产 + 系统账号已有**待处理**的 `bastion.login` 审批单时不再新建，本次连接仍 403，原因为「审批单 #N 仍在等待处理，未重复提交」；以 PostgreSQL advisory lock 串行化，并发重试也只产生一张。被拒绝 / 撤回后可重新提交。
 - 审批通过回调：规则仍存在且仍为 `review` 时写入 `bastion_acl_exemptions`，`expires_at = now() + exempt_minutes`；`exempt_minutes=0` 时给 10 分钟连接窗口（数据库控制台每条查询都校验 ACL，因此不做一次性消费）。审批单结果 `{exemption_id, expires_at, one_shot}`。
 - 审批服务不可用时 `review` 规则按拒绝处理。
 
