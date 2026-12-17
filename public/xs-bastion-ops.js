@@ -221,7 +221,7 @@
         return [E(s.username), "<b>" + E(s.asset_name) + "</b>", '<span class="x-mono">' + E(s.account_user) + "</span>", E(s.protocol.toUpperCase()), '<span class="x-mono">' + E(s.client_ip || "—") + "</span>",
           E(fmtTime(s.started_at, true)), '<span data-dur="' + (s.ended_at ? "" : E(s.started_at)) + '">' + E(U.fmtDur(dur)) + "</span>", sessStatus(s),
           s.has_recording ? tag("可回放", "x-blue") : '<span class="x-frac">' + (s.status === "active" ? "录制中" : "无") + "</span>",
-          '<span class="xb-ops">' + (s.status === "active" ? '<button class="x-act x-act--danger" data-kill="' + s.id + '">中断</button>' : "") +
+          '<span class="xb-ops">' + (s.status === "active" ? '<button class="x-act" data-watch="' + s.id + '" title="只读旁观，旁观记录写入审计">旁观</button><button class="x-act x-act--danger" data-kill="' + s.id + '">中断</button>' : "") +
           (s.has_recording ? '<button class="x-act" data-play="' + s.id + '">回放</button>' : "") + '<button class="x-act" data-cmds="' + s.id + '">命令</button></span>'];
       });
       var tools = SS.tab === "history" ? '<div class="xb-toolbar"><div class="xb-tools"><input class="x-input" data-user placeholder="按用户名筛选（精确）" value="' + E(SS.user) + '">' +
@@ -238,6 +238,7 @@
           return xs().post("/bastion/sessions/" + s.id + "/kill", {}).then(function (r) { toast(r && r.killed ? "会话已中断" : "已请求中断，等待会话所在实例确认"); reload(); });
         });
       });
+      on(el, "data-watch", function (id) { if (B.files) B.files.watch(byId(ss, id)); else toast("旁观组件未加载"); });
       on(el, "data-play", function (id) { U.handoff("replay", +id); go("replay"); });
       on(el, "data-cmds", function (id) { showCommands(byId(ss, id)); });
       if (SS.tab === "active") SS.timer = setInterval(function () { if (!alive(el)) { clearInterval(SS.timer); return; } if (!document.querySelector(".xb-confirm")) reload(); }, 10000);
@@ -287,6 +288,13 @@
   }
   function fetchCast(id) {
     var X = xs(), hdrs = X.token && X.token() ? { Authorization: "Bearer " + X.token() } : {};
+    // 录像已归档到对象存储时走预签名地址（不带平台令牌）；否则从堡垒机读取本地 / NFS 副本
+    return Promise.resolve(X.get ? X.get("/bastion/sessions/" + encodeURIComponent(id) + "/recording/url").catch(function () { return null; }) : null).then(function (u) {
+      if (u && u.source === "s3" && u.url) return fetch(u.url).then(function (r) { if (!r.ok) throw new Error("对象存储中的录像读取失败（HTTP " + r.status + "）"); return r.text(); });
+      return fetchLocalCast(X, id, hdrs);
+    });
+  }
+  function fetchLocalCast(X, id, hdrs) {
     return fetch(X.base + "/bastion/sessions/" + encodeURIComponent(id) + "/recording", { headers: hdrs, credentials: "same-origin" }).then(function (r) {
       if (!r.ok) throw new Error(r.status === 409 ? "录像不可用或尚未写完" : r.status === 403 ? "没有查看录像的权限" : "录像读取失败（HTTP " + r.status + "）");
       return r.text();
@@ -390,6 +398,7 @@
       el.querySelector("[data-act]").onchange = function () { CL.action = this.value; CL.page = 1; reload(); };
       on(el, "data-rg", function (k) { CL.range = k; CL.page = 1; reload(); });
       on(el, "data-pg", function (n) { CL.page = Math.max(1, +n); reload(); });
+      on(el, "data-watch", function (id) { if (B.files) B.files.watch(byId(ss, id)); else toast("旁观组件未加载"); });
       on(el, "data-play", function (id) { U.handoff("replay", +id); go("replay"); });
       el.querySelector("[data-export]").onclick = function () {
         csv("bastion-commands.csv", [["时间", "用户", "资产", "账号", "命令", "结果", "规则", "会话"]].concat(cs.map(function (c) { return [c.created_at, c.username, c.asset_name, c.account_user, c.command, c.action, c.rule_name || "", c.session_id]; })));
@@ -426,6 +435,7 @@
       el.querySelector("[data-res]").onchange = function () { LL.result = this.value; LL.page = 1; reload(); };
       on(el, "data-rg", function (k) { LL.range = k; LL.page = 1; reload(); });
       on(el, "data-pg", function (n) { LL.page = Math.max(1, +n); reload(); });
+      on(el, "data-watch", function (id) { if (B.files) B.files.watch(byId(ss, id)); else toast("旁观组件未加载"); });
       on(el, "data-play", function (id) { U.handoff("replay", +id); go("replay"); });
       el.querySelector("[data-export]").onclick = function () {
         csv("bastion-login-logs.csv", [["时间", "用户", "资产", "账号", "协议", "来源IP", "结果", "原因"]].concat(ls.map(function (l) { return [l.created_at, l.username, l.asset_name, l.account, l.protocol, l.client_ip, l.result, l.reason]; })));

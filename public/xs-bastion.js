@@ -731,6 +731,7 @@
       '<button type="button" class="x-btn x-btn--s" data-xbt="copy" title="复制终端中选中的文本">复制选中</button>' +
       '<span role="group" aria-label="字体大小" style="display:inline-flex;align-items:center;gap:2px"><button type="button" class="x-btn x-btn--s" data-xbt="fs-" aria-label="减小字号"' + (fs <= FS_MIN ? " disabled" : "") + '>A−</button>' +
       '<span class="x-frac" data-xbfs style="min-width:34px;text-align:center">' + fs + ' px</span><button type="button" class="x-btn x-btn--s" data-xbt="fs+" aria-label="增大字号"' + (fs >= FS_MAX ? " disabled" : "") + ">A+</button></span>" +
+      (s.live && s.sid && (!s.actions || s.actions.indexOf("upload") >= 0 || s.actions.indexOf("download") >= 0) ? '<button type="button" class="x-btn x-btn--s" data-xbt="files" title="经 SFTP 浏览、上传、下载本会话主机上的文件（全部记入文件传输审计）">文件</button>' : "") +
       '<button type="button" class="x-btn x-btn--s" data-xbt="full" aria-pressed="false">全屏</button>' +
       '<button type="button" class="x-btn x-btn--s" data-lt="clear">清屏</button>' +
       '<button type="button" class="x-btn x-btn--s x-bdanger" data-xbt="off"' + (s.conn === "closed" || s.conn === "failed" ? ">关闭标签" : ">断开") + "</button></span></div>";
@@ -758,6 +759,7 @@
     var m = measure(out, fontSize()), z = fitSize(out.clientWidth, out.clientHeight, m.cw, m.lh);
     if (z.cols === s.cols && z.rows === s.rows) return false;
     s.cols = z.cols; s.rows = z.rows;
+    if (s.vt && s.vt.resize) s.vt.resize(z.cols, z.rows);
     if (s.ws && s.ws.readyState === 1) { try { s.ws.send(JSON.stringify({ type: "resize", cols: z.cols, rows: z.rows })); } catch (e) { /* 断开中 */ } }
     return true;
   }
@@ -779,8 +781,30 @@
     var cb = s.cb, g = s.grant, ws;
     s.fatal = false; s.ended = false;
     if (s.conn !== "reconnecting") s.conn = "connecting";
-    try { ws = xs().ws(WS_PATH, { asset: g.asset_id, account: g.account_id, cols: s.cols, rows: s.rows }); }
+    var X = xs(), params = { asset: g.asset_id, account: g.account_id, cols: s.cols, rows: s.rows };
+    var gen = s.gen = (s.gen || 0) + 1;
+    // 优先用平台一次性票据（POST /auth/ws-ticket → ?ticket=），URL 里不再出现 access_token
+    if (X && typeof X.wsConnect === "function") {
+      s.ws = null;
+      Promise.resolve().then(function () { return X.wsConnect(WS_PATH + "?" + qstr(params)); }).then(function (sock) {
+        if (s.gen !== gen || s.disposed || s.manual) { try { sock.close(); } catch (e) { /* ignore */ } return; }
+        attachSocket(s, sock);
+      }, function (x) {
+        if (s.gen !== gen) return;
+        s.err = (x && x.message) || "无法建立终端连接"; onClosed(s, 0);
+      });
+      return;
+    }
+    try { ws = X.ws(WS_PATH, params); }
     catch (x) { s.ws = null; s.err = (x && x.message) || "无法建立终端连接"; onClosed(s, 0); return; }
+    attachSocket(s, ws);
+  }
+  function qstr(o) {
+    return Object.keys(o).filter(function (k) { return o[k] != null && o[k] !== ""; })
+      .map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(o[k]); }).join("&");
+  }
+  function attachSocket(s, ws) {
+    var cb = s.cb, g = s.grant;
     s.ws = ws;
     ws.onopen = function () {
       if (s.ws !== ws) return;
@@ -797,7 +821,7 @@
       try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (!m) return;
       if (m.type === "output" && m.data) feed(s, cb, m.data);
-      else if (m.type === "session") s.sid = m.data;
+      else if (m.type === "session") { s.sid = m.data; if (cb && cb.rerender) cb.rerender(s); }
       else if (m.type === "error") { if (/network connection failed/i.test(String(m.data || ""))) recentResult(g.asset_id, false); s.err = termErr(m.data); s.fatal = !RETRYABLE_ERR.test(String(m.data || "")); feed(s, cb, "\r\n[错误] " + s.err); }
       else if (m.type === "closed") { s.ended = true; feed(s, cb, "\r\n[会话结束]"); }
       else if (m.type === "approval") { s.approval = parseApproval(m.data); paintApproval(s); }
@@ -942,6 +966,11 @@
       wrap.style.cssText += ";position:fixed;inset:0;z-index:1000;background:#fff;padding:12px;overflow:auto";
       markFull();
     }
+    var files = btn("files");
+    if (files) files.onclick = function () {
+      if (root.XSBastion && root.XSBastion.files) root.XSBastion.files.open(s);
+      else loadParts().then(function () { if (root.XSBastion.files) root.XSBastion.files.open(s); });
+    };
     var off = btn("off");
     if (off) off.onclick = function () {
       var close = function () { dispose(s); if (hooks.close) hooks.close(s); };
@@ -976,12 +1005,12 @@
   var PAGES = { assets: renderAssets, mask: renderMask, lsec: renderLsec };
   // 由本模块实现的页面（含另外两个文件中的页面）
   var KEYS = ["dash", "assets", "platforms", "accounts", "pwd", "policy", "cmd", "acl", "mask", "lsec",
-    "myassets", "dbc", "sess", "replay", "cmdlog", "loginlog", "cmdap", "db"];
+    "myassets", "dbc", "sess", "replay", "cmdlog", "loginlog", "filexfer", "cmdap", "db"];
   var me = document.currentScript, base = me && me.src ? me.src.replace(/[^/?#]*([?#].*)?$/, "") : "";
   var parts = null;
   function loadParts() {
     if (parts) return parts;
-    parts = Promise.all(["xs-bastion-admin.js", "xs-bastion-ops.js"].map(function (f) {
+    parts = Promise.all(["xs-bastion-admin.js", "xs-bastion-ops.js", "xs-bastion-files.js"].map(function (f) {
       return new Promise(function (resolve, reject) {
         var s = document.createElement("script");
         s.src = base + f;

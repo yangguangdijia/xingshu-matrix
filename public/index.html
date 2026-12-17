@@ -6357,6 +6357,7 @@
         { k: "replay", t: "会话录像", i: "eye", live: true },
         { k: "cmdlog", t: "命令记录", i: "list", live: true },
         { k: "loginlog", t: "登录日志", i: "doc", live: true },
+        { k: "filexfer", t: "文件传输", i: "list", live: true },
         { k: "cmd", t: "命令过滤", i: "shield", sub: "会话中命中规则的命令将被拒绝或告警", q: "搜索命令", fc: "动作", act: "+ 新建规则", d: adm("命令过滤") },
         { k: "mask", t: "数据脱敏", i: "eye", sub: "查询结果中的敏感字段按规则脱敏后展示", q: "搜索字段", fc: "类型", act: "+ 新建规则", d: adm("数据脱敏规则") },
         { k: "db", t: "SQL 工单", i: "check", sub: "SQL 变更以工单提交，审核通过后执行，高危语句驳回", q: "搜索工单 / SQL", fc: "状态", act: "+ 提交工单",
@@ -6372,7 +6373,7 @@
       const secHash = (s) => "#/bastion/" + s.k;
       const secCur = () => (current() === "audit" ? SEC[0] : SEC.find((s) => s.k === location.hash.split("/")[2]) || SEC[1]);
       const BAS_G = [["控制台总览", "home", "dash"], ["资产管理", "console", "assets platforms accounts pwd"], ["权限管理", "lock", "policy cmd acl mask lsec"],
-        ["工作台", "term", "myassets term dbc batch"], ["审计台", "eye", "sess replay cmdlog loginlog"], ["工单", "check", "cmdap db req"]]
+        ["工作台", "term", "myassets term dbc batch"], ["审计台", "eye", "sess replay cmdlog loginlog filexfer"], ["工单", "check", "cmdap db req"]]
         .map(([t, i, ks]) => ({ t, i, ks: ks.split(" ") }));
       // 只读取后端真实数据的页面（live: true）在静态预览里不出现在分组页签中
       const basKs = (g) => g.ks.filter((k) => (basIsLive() ? !BAS_UNWIRED.includes(k) : !(SEC.find((x) => x.k === k) || {}).live));
@@ -7273,6 +7274,8 @@
         .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
         .replace(/\x1b[@-Z\\-_]/g, "");
       function basTermFeed(s, chunk) {
+        // 优先使用自写 VT100 渲染器（颜色、光标定位、清屏、备用屏）；未加载时退回纯文本屏幕模型
+        if (window.XSVT) { if (!s.vt) s.vt = new XSVT.Terminal(s.cols || 120, s.rows || 32); s.vt.write(chunk); return; }
         if (/\x1b\[[23]J/.test(chunk)) { s.screen = [[]]; s.cx = 0; s.cy = 0; }
         for (const ch of basStripAnsi(chunk)) {
           if (ch === "\n") { s.cy++; s.cx = 0; if (!s.screen[s.cy]) s.screen[s.cy] = []; }
@@ -7288,11 +7291,11 @@
         }
         if (s.screen.length > 400) s.screen = s.screen.slice(-300);
       }
-      const basTermText = (s) => s.screen.map((l) => (l || []).join("").replace(/\s+$/, "")).join("\n");
+      const basTermText = (s) => s.vt ? s.vt.toText() : s.screen.map((l) => (l || []).join("").replace(/\s+$/, "")).join("\n");
       function basTermPaint(s) {
         const pre = document.querySelector(`[data-lterm="${s.id}"]`);
         if (!pre) return;
-        pre.textContent = basTermText(s);
+        if (s.vt) pre.innerHTML = s.vt.toHTML(); else pre.textContent = basTermText(s);
         pre.scrollTop = pre.scrollHeight;
       }
       // 真实 SSH 会话：契约 {type:input|resize} ↔ {type:output|error|closed}；失败时如实显示原因，不渲染成功态
@@ -7541,7 +7544,7 @@
           send(t.replace(/\r?\n/g, "\r"));
         };
         el.querySelectorAll("[data-lt]").forEach((b) => (b.onclick = () => {
-          if (b.dataset.lt === "clear") { s.screen = [[]]; s.cx = 0; s.cy = 0; basTermPaint(s); out.scrollTop = 0; return; }
+          if (b.dataset.lt === "clear") { s.screen = [[]]; s.cx = 0; s.cy = 0; if (s.vt) s.vt.reset(); basTermPaint(s); out.scrollTop = 0; return; }
           basClose(s); renderTerm(el);
         }));
         el.querySelectorAll("[data-btab]").forEach((b) => (b.onclick = () => { BAS.cur = +b.dataset.btab; renderTerm(el); }));
@@ -16888,6 +16891,7 @@ spec:
     <script src="xs-audit-chain.js"></script>
     <script src="xs-cicd-build.js"></script>
     <script src="xs-cicd-forms.js"></script>
+    <script src="xs-vt.js"></script>
     <script src="xs-bastion.js"></script>
     <script src="xs-branding.js"></script>
     <script src="xs-devtrace.js"></script>
