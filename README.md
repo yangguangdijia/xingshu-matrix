@@ -213,6 +213,3 @@ docker build -f Dockerfile.cluster-agent --build-arg VERSION=v1.34.1 \
 | [接口文档](docs/api/) | 按模块划分的 REST API |
 | [更新日志](CHANGELOG.md) | 各版本变更 |
 
-## License
-
-私有仓库，版权所有 © 星枢 Matrix。
