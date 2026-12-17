@@ -27,4 +27,4 @@
 
 ## 四、文档
 - 每个模块维护 `docs/api/<模块>.md`：接口、字段、权限、错误码、未验证项。
-- 每个版本更新 `CHANGELOG.md` 和 README 中的版本号；对标进度写在 `docs/benchmark-kubesphere-rainbond.md`。
+- 每个版本更新 `CHANGELOG.md` 和 README 中的版本号。

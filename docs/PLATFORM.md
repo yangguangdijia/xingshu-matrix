@@ -156,13 +156,6 @@ matrix-server (Go)
 | [docs/api/automation-devcenter.md](api/automation-devcenter.md) | 自动化编排、研发中心 |
 | [docs/dev-guide.md](dev-guide.md) | 新增模块、迁移、权限、审批、AI 工具的开发规范 |
 | [docs/backend-architecture.md](backend-architecture.md) | 后端接入方案（初版设计说明） |
-| [docs/PROGRESS.md](PROGRESS.md) | v1.18 历史页面接线快照 |
-| [docs/OUTSTANDING.md](OUTSTANDING.md) | v1.18 历史问题与发布记录 |
-| [docs/fix-stale-image-uncommitted-code.md](fix-stale-image-uncommitted-code.md) | 集群镜像混入未提交代码的排查与重建（v1.61 → v1.62） |
-| [docs/bastion-product-patterns.md](bastion-product-patterns.md) | 堡垒机产品模式与实现边界（资产来源、协议字段、SSH 契约、未验证清单） |
-| [docs/bastion-round-fix-notes.md](bastion-round-fix-notes.md) | 堡垒机与登录页 5 个问题的四段式复盘 |
-| [docs/deploy-v1.63-bastion-workbench.md](deploy-v1.63-bastion-workbench.md) | v1.63 镜像构建、三节点分发、滚动与回滚记录 |
-| [docs/deploy-192.168.6.3.md](deploy-192.168.6.3.md) | 真实集群部署与验收记录（7 个真实故障与解法） |
 
 ## 6. Kubernetes 运维能力
 

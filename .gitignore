@@ -6,3 +6,22 @@ data/
 .cache/
 .build/
 .evox-cache/
+
+# 本地工具与编辑器配置
+.claude/
+CLAUDE.md
+AGENTS.md
+.cursor/
+.aider*
+.codex/
+.github/copilot-instructions.md
+.vscode/
+.idea/
+
+# 测试产物与日志
+*.log
+coverage/
+coverage.out
+*.coverprofile
+tests/frontend/smoke-login.png
+node_modules/

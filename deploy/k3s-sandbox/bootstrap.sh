@@ -23,7 +23,7 @@ mount --make-rshared / || true
 mkdir -p /var/lib/rancher/k3s/agent/containerd
 [ -f /workspace/tools/k3s-disk.img ] || { command -v mkfs.ext4 >/dev/null || { apt-get update -q; apt-get install -y -q e2fsprogs; }; truncate -s 24G /workspace/tools/k3s-disk.img; mkfs.ext4 -q -F /workspace/tools/k3s-disk.img; }
 mountpoint -q /var/lib/rancher/k3s/agent/containerd || mount -o loop /workspace/tools/k3s-disk.img /var/lib/rancher/k3s/agent/containerd
-# 沙箱 CI/CD 验证用的 http 镜像仓库（deploy/k3s-sandbox/cicd-demo.yaml，hostNetwork 5000）
+# 沙箱 CI/CD 验证用的 http 镜像仓库（hostNetwork 5000）
 mkdir -p /etc/rancher/k3s
 printf 'mirrors:\n  "10.42.0.1:5000":\n    endpoint:\n      - "http://10.42.0.1:5000"\n' > /etc/rancher/k3s/registries.yaml
 pgrep -x k3s-server >/dev/null || pgrep -f "^/workspace/tools/k3s/k3s server" >/dev/null || setsid sh -c '/workspace/tools/k3s/start.sh > /tmp/k3s.log 2>&1' </dev/null >/dev/null 2>&1 &
