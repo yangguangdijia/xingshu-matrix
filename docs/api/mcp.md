@@ -1,6 +1,6 @@
 # MCP 服务端（Model Context Protocol）
 
-星枢 Matrix 把 AI 工具注册表（与平台内 AI 对话相同的工具）以 MCP 服务端的形式开放给外部 AI 客户端（Claude Code、Cursor 等）。
+星枢 Matrix 把 AI 工具注册表（与平台内 AI 对话相同的工具）以 MCP 服务端的形式开放给支持 MCP 的外部客户端。
 
 | 项 | 值 |
 |---|---|
@@ -49,14 +49,7 @@
 
 ## 客户端配置
 
-### Claude Code
-
-```bash
-claude mcp add --transport http xingshu-matrix https://matrix.example.com/mcp \
-  --header "Authorization: Bearer <你的 API Token>"
-```
-
-或在项目 `.mcp.json`：
+支持 MCP 的客户端一般通过 JSON 配置添加远程服务端。以下为通用写法，字段名以所用客户端的文档为准（部分客户端用 `type: "http"` 或 `"streamable-http"` 声明传输方式，有的可省略）：
 
 ```json
 {
@@ -70,20 +63,7 @@ claude mcp add --transport http xingshu-matrix https://matrix.example.com/mcp \
 }
 ```
 
-### Cursor
-
-`~/.cursor/mcp.json`（或项目内 `.cursor/mcp.json`）：
-
-```json
-{
-  "mcpServers": {
-    "xingshu-matrix": {
-      "url": "https://matrix.example.com/mcp",
-      "headers": { "Authorization": "Bearer <你的 API Token>" }
-    }
-  }
-}
-```
+要点：传输方式选 Streamable HTTP，地址填 `/mcp` 端点，并在请求头中带 `Authorization: Bearer <你的 API Token>`。
 
 ### curl 自检
 

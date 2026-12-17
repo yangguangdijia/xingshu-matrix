@@ -2,10 +2,16 @@
 
 本文件记录面向使用者与运维者的版本变更。平台架构与开发说明见 [docs/PLATFORM.md](docs/PLATFORM.md)。
 
-版本规则：应用版本使用 `vMAJOR.MINOR` 格式，并可通过 Git tag 与 `--build-arg VERSION` 写入二进制；
+版本规则：应用版本使用 `vMAJOR.MINOR` 格式（维护版本追加补丁号，如 `v1.34.1`），并可通过 Git tag 与 `--build-arg VERSION` 写入二进制；
 部署镜像 tag 可按发布流程单独编号。
 
 ---
+
+## v1.34.1（预览）— 2026-12-17
+
+- 前端基础样式与脚本统一改用 `xs-` 前缀命名：`xs-ui.css`、`xs-ui.js`、`xs-charts.css`、`xs-charts.js`、`xs-hero.css`；图表辅助函数改为 `window.XSCharts`。主题偏好的本地存储键改为 `xs-theme`，升级后浏览器会恢复默认主题一次。
+- MCP 接入文档改为通用客户端配置示例。
+- 无接口与数据库变更。
 
 ## v1.34（预览）— 2026-12-17
 
@@ -453,7 +459,7 @@
 
 ## v1.0 — 2026-10-15（前端原型）
 
-- 初始提交：`public/` 单页原型（`index.html` + `xs-*.css/js` + `chart.js`）、`Dockerfile`、`docker-compose.yml`、
+- 初始提交：`public/` 单页原型（`index.html` + `xs-ui.css`、`xs-ui.js` 等样式脚本 + `chart.js`）、`Dockerfile`、`docker-compose.yml`、
   `deploy/nginx.conf`、K8s 清单、`.github/workflows/docker.yml`、`README.md`。
 - 后续提交补齐中间件（Kafka / RabbitMQ / RocketMQ）与应用商店官方图标。
 
