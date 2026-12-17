@@ -266,7 +266,19 @@ func (m *Module) RemoteExec(ctx context.Context, p *rbac.Principal, req app.Remo
 		return res, err
 	}
 	clean := func(b []byte) []byte { return masker.Apply(scrubSecret(b, plainSecret)) }
-	decision := decideExec(Evaluate(filters, cmd))
+	rule := Evaluate(filters, cmd)
+	decision := decideExec(rule)
+	ruleName := ""
+	if rule != nil {
+		ruleName = rule.Name
+	}
+	if decision.NeedsApproval && req.ApprovalTicketID > 0 {
+		if err := m.verifyExecApproval(ctx, p, req.ApprovalTicketID, asset.ID, acc.ID, cmd); err != nil {
+			return res, err
+		}
+		decision = execDecision{Run: true, AuditAction: "approved", RuleID: decision.RuleID}
+		res.ApprovalTicketID, res.ApprovalStatus = req.ApprovalTicketID, "approved"
+	}
 
 	if err := m.recordingReady(); err != nil {
 		return res, httpx.Conflict("shared durable recording storage is unavailable; remote exec refused")
@@ -324,7 +336,11 @@ func (m *Module) RemoteExec(ctx context.Context, p *rbac.Principal, req app.Remo
 			end.Status, end.Error = "failed", "session ownership or lease lost"
 		}
 		finalCtx, finalCancel := context.WithTimeout(context.Background(), databaseTimeout)
-		if err := m.store.finish(finalCtx, ref, end); err != nil && m.d.Logger != nil {
+		err := m.store.finish(finalCtx, ref, end)
+		if err == nil && end.RecordingState == "ready" {
+			defer m.archiveRecording(ref.ID)
+		}
+		if err != nil && m.d.Logger != nil {
 			m.d.Logger.Warn("bastion: remote exec session final audit not persisted", "session", ref.ID)
 		}
 		finalCancel()
@@ -362,12 +378,28 @@ func (m *Module) RemoteExec(ctx context.Context, p *rbac.Principal, req app.Remo
 	_ = rec.Output([]byte("$ " + auditedCmd + "\r\n"))
 
 	// ---- command filter ----
-	ids, err := m.auditCommands(sessCtx, ref, []CommandEvent{{Command: auditedCmd, Action: decision.AuditAction, RuleID: decision.RuleID}})
+	auditAction := decision.AuditAction
+	if decision.NeedsApproval && req.RequestApproval {
+		auditAction = "pending_approval"
+	}
+	ids, err := m.auditCommands(sessCtx, ref, []CommandEvent{{Command: auditedCmd, Action: auditAction, RuleID: decision.RuleID}})
 	if err != nil {
 		end.Status, end.Error = "failed", "command audit could not be persisted"
 		return res, httpx.Conflict("command audit could not be persisted")
 	}
 	if !decision.Run {
+		if decision.NeedsApproval && req.RequestApproval {
+			id, err := m.submitExecApproval(sessCtx, p, asset, acc, ref.ID, cmd, auditedCmd, decision.RuleID, ruleName)
+			if err != nil {
+				end.Error = "command approval could not be submitted"
+				return res, err
+			}
+			res.ApprovalTicketID, res.ApprovalStatus = id, "pending"
+			res.Blocked = fmt.Sprintf("命令命中需审批规则「%s」，已提交审批单 #%d；审批通过后携带 approval_ticket_id 重新调用即可执行", ruleName, id)
+			_ = rec.Output([]byte("[approval] " + res.Blocked + "\r\n"))
+			end.Error = "command awaiting approval"
+			return res, nil
+		}
 		res.Blocked = decision.Blocked
 		_ = rec.Output([]byte("[blocked] " + decision.Blocked + "\r\n"))
 		end.Error = "command blocked by filter"
@@ -375,6 +407,15 @@ func (m *Module) RemoteExec(ctx context.Context, p *rbac.Principal, req app.Remo
 			return res, httpx.Conflict(decision.Blocked)
 		}
 		return res, nil
+	}
+	if res.ApprovalTicketID > 0 {
+		// 在真正执行前兑现审批单：并发的两次调用只有一次能执行
+		if err := m.claimExecApproval(sessCtx, res.ApprovalTicketID, p.UserID, ref.ID); err != nil {
+			res.Blocked = fmt.Sprintf("审批单 #%d 已被使用，命令未执行", res.ApprovalTicketID)
+			_ = rec.Output([]byte("[blocked] " + res.Blocked + "\r\n"))
+			end.Error = "approval ticket already used"
+			return res, err
+		}
 	}
 
 	// ---- SSH exec (no PTY) ----

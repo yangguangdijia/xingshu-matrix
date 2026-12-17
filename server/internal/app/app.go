@@ -133,6 +133,13 @@ type RemoteExecRequest struct {
 	Command   string
 	Timeout   time.Duration // capped by the provider (max 30m)
 	Reason    string        // shown in the session record, e.g. "aiops case #12 step 3"
+	// RequestApproval: when the command hits an "approve" filter rule, submit a
+	// command approval ticket (bastion.command) instead of failing; the result
+	// carries ApprovalTicketID and nothing is executed.
+	RequestApproval bool
+	// ApprovalTicketID redeems an approved ticket from an earlier call with the
+	// same asset, account and command. Each ticket can be redeemed once.
+	ApprovalTicketID int64
 }
 
 // RemoteExecResult is the bounded outcome of RemoteExec.
@@ -142,7 +149,11 @@ type RemoteExecResult struct {
 	Truncated bool
 	SessionID string // bastion session (recording) id
 	Blocked   string // non-empty when the command filter denied it (reason)
-	Duration  time.Duration
+	// ApprovalTicketID / ApprovalStatus are set when an approval was requested
+	// (status "pending") or redeemed (status "approved").
+	ApprovalTicketID int64
+	ApprovalStatus   string
+	Duration         time.Duration
 }
 
 // AssetOnboardRequest registers a host given by address and credential (for

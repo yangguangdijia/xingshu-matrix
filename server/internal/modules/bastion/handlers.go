@@ -112,6 +112,10 @@ type Session struct {
 	KillAcknowledgedAt *time.Time `db:"kill_acknowledged_at" json:"kill_acknowledged_at"`
 	RecordingState     string     `db:"recording_state" json:"recording_state"`
 	RecordingStorageID string     `db:"recording_storage_id" json:"-"`
+	RecordingObject    string     `db:"recording_object" json:"-"`
+	RecordingFormat    string     `db:"recording_format" json:"recording_format"`
+	// Live 表示会话仍在线（有存活租约），审计员可以旁观。
+	Live bool `db:"-" json:"live"`
 }
 
 type Command struct {
@@ -871,6 +875,12 @@ func (m *Module) downloadRecording(c *gin.Context) {
 	}
 	f, err := m.openRecording(s)
 	if err != nil {
+		if m.s3 != nil && s.RecordingObject != "" { // 本地副本已清理：跳转到对象存储预签名地址
+			audit.SetResource(c, "bastion_session", itoa(id))
+			c.Header("Cache-Control", "no-store")
+			c.Redirect(http.StatusFound, m.s3.PresignGet(s.RecordingObject, m.s3.cfg.Presign, s.RecordingPath))
+			return
+		}
 		httpx.Fail(c, httpx.Conflict("recording unavailable or not finalized"))
 		return
 	}
@@ -901,6 +911,8 @@ func (m *Module) killSession(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
+	// 立即通知会话所在实例（总线不可用时由租约心跳兜底）
+	m.publish(busCtl, busMsg{Kind: "kill", Session: id})
 	// The request can land on any Pod. Only the owner may acknowledge after its
 	// transports and recording have closed. Pending is deliberately HTTP 202.
 	wait, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
@@ -933,7 +945,36 @@ func (m *Module) killSession(c *gin.Context) {
 	}
 }
 
+// recordingURL：GET /bastion/sessions/:id/recording/url（bastion:audit）。
+// 录像已归档到对象存储时返回预签名下载地址（source=s3），否则 source=local（走 /recording 下载）。
+func (m *Module) recordingURL(c *gin.Context) {
+	id, okk := httpx.ParamID(c, "id")
+	if !okk {
+		return
+	}
+	s, err := queryOne[Session](c, m, `SELECT * FROM bastion_sessions WHERE id=$1`, id)
+	if err != nil {
+		httpx.Fail(c, err)
+		return
+	}
+	audit.SetResource(c, "bastion_session", itoa(id))
+	if m.s3 != nil && s.RecordingObject != "" {
+		c.Header("Cache-Control", "no-store")
+		ok(c, gin.H{"source": "s3", "url": m.s3.PresignGet(s.RecordingObject, m.s3.cfg.Presign, s.RecordingPath),
+			"expires_in": int(m.s3.cfg.Presign / time.Second)})
+		return
+	}
+	if !m.hasRecording(s) {
+		httpx.Fail(c, httpx.Conflict("recording unavailable or not finalized"))
+		return
+	}
+	ok(c, gin.H{"source": "local", "url": "/api/v1/bastion/sessions/" + itoa(id) + "/recording"})
+}
+
 func (m *Module) hasRecording(s *Session) bool {
+	if m.s3 != nil && s.RecordingObject != "" && s.RecordingState == "ready" {
+		return true
+	}
 	f, err := m.openRecording(s)
 	if err != nil {
 		return false

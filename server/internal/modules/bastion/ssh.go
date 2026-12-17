@@ -256,7 +256,11 @@ func (m *Module) sshWS(c *gin.Context) {
 			end.Status, end.Error = "failed", "session ownership or lease lost"
 		}
 		finalCtx, finalCancel := context.WithTimeout(context.Background(), databaseTimeout)
-		if err := m.store.finish(finalCtx, ref, end); err != nil {
+		err := m.store.finish(finalCtx, ref, end)
+		if err == nil && end.RecordingState == "ready" {
+			defer m.archiveRecording(ref.ID)
+		}
+		if err != nil {
 			m.d.Logger.Warn("bastion: session final audit not persisted", "session", ref.ID)
 		}
 		finalCancel()
@@ -325,6 +329,7 @@ func (m *Module) sshWS(c *gin.Context) {
 	m.writeLoginLog(logIn)
 	_ = raw.SetDeadline(time.Time{})
 	client := ssh.NewClient(conn, chans, reqs)
+	m.attachClient(ref.ID, p.UserID, client, cols, rows)
 	sess, err = client.NewSession()
 	if err != nil {
 		fail("SSH session creation failed")
@@ -381,6 +386,7 @@ func (m *Module) sshWS(c *gin.Context) {
 					done <- ioResult{"recording", err}
 					return
 				}
+				m.broadcast(ref.ID, chunk)
 				if send(wsMsg{Type: "output", Data: string(chunk)}) != nil {
 					done <- ioResult{"client", io.EOF}
 					return
@@ -413,6 +419,7 @@ func (m *Module) sshWS(c *gin.Context) {
 				return &ioResult{"recording", err}
 			}
 			_ = send(wsMsg{Type: "output", Data: string(toClient)})
+			m.broadcast(ref.ID, toClient)
 		}
 		ids, err := m.auditCommands(ctx, ref, events)
 		if err != nil {
@@ -499,6 +506,7 @@ func (m *Module) sshWS(c *gin.Context) {
 						done <- ioResult{"input", err}
 						return
 					}
+					m.resizeLive(ref.ID, msg.Cols, msg.Rows)
 				}
 			}
 		}

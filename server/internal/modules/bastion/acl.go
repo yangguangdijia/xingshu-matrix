@@ -303,6 +303,26 @@ func (m *Module) reviewLogin(ctx context.Context, p *rbac.Principal, hit *LoginA
 	if err := m.d.DB.QueryRow(ctx, `SELECT name, env FROM bastion_assets WHERE id=$1`, assetID).Scan(&assetName, &env); err != nil {
 		return "", err
 	}
+	// 去重：同一用户 + 规则 + 资产 + 账号已有待审批单时不再重复提交（advisory lock 防并发重复）。
+	conn, err := m.d.DB.Acquire(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Release()
+	lockKey := fmt.Sprintf("bastion.login:%d:%d:%d:%s", p.UserID, hit.ID, assetID, account)
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, lockKey); err != nil {
+		return "", err
+	}
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.Background(), databaseTimeout)
+		_, _ = conn.Exec(uctx, `SELECT pg_advisory_unlock(hashtext($1))`, lockKey)
+		cancel()
+	}()
+	if id, err := m.pendingLoginTicket(ctx, p.UserID, hit.ID, assetID, account); err != nil {
+		return "", err
+	} else if id > 0 {
+		return fmt.Sprintf("登录 ACL「%s」要求审批，审批单 #%d 仍在等待处理，未重复提交；通过后即可连接", hit.Name, id), nil
+	}
 	t, err := m.d.Approval.CreateOwned(ctx, p, approval.CreateInput{
 		Type:    LoginApprovalType,
 		Title:   fmt.Sprintf("堡垒机登录审批：%s（%s）", assetName, account),
@@ -318,6 +338,18 @@ func (m *Module) reviewLogin(ctx context.Context, p *rbac.Principal, hit *LoginA
 		window = fmt.Sprintf(" %d 分钟内免审", hit.ExemptMinutes)
 	}
 	return fmt.Sprintf("登录 ACL「%s」要求审批，已提交审批单 #%d；通过后%s", hit.Name, t.ID, window), nil
+}
+
+// pendingLoginTicket 返回同一用户 / 规则 / 资产 / 账号仍在等待处理的登录审批单 ID（0 表示没有）。
+func (m *Module) pendingLoginTicket(ctx context.Context, userID, aclID, assetID int64, account string) (int64, error) {
+	var id int64
+	err := m.d.DB.QueryRow(ctx, `SELECT id FROM approval_tickets WHERE type=$1 AND status='pending' AND applicant_id=$2
+		AND (payload->>'acl_id')::bigint=$3 AND (payload->>'asset_id')::bigint=$4 AND payload->>'account'=$5
+		ORDER BY id DESC LIMIT 1`, LoginApprovalType, userID, aclID, assetID, account).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
 }
 
 // findExemption 查找 user + asset + account 的有效免审记录（未撤销、未过期）。

@@ -8,6 +8,7 @@ import (
 	"embed"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/app"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/approval"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
@@ -50,12 +52,21 @@ type Module struct {
 	// localRecording 允许录像目录不在 NFS 上，仅用于单副本部署（MATRIX_BASTION_RECORDING_MODE=local）。
 	// 多副本时会话可能被不同副本接管，必须使用共享 NFS。
 	localRecording bool
+
+	// bus 跨实例会话消息（Redis pub/sub 或 PostgreSQL LISTEN/NOTIFY）；nil 表示单实例。
+	bus    sessionBus
+	remote remoteWatch
+
+	// s3 非 nil 时录像在会话结束后归档到对象存储；s3Err 为配置错误（启动时记日志，不启用）。
+	s3    *s3Client
+	s3Err error
 }
 
 type liveSession struct {
 	cancel context.CancelFunc
 	ref    sessionRef
 	reason string
+	liveExtra
 }
 
 func New() *Module {
@@ -67,9 +78,15 @@ func New() *Module {
 	if ga == "" {
 		ga = "127.0.0.1:4822"
 	}
-	return &Module{recordDir: dir, guacdAddr: ga, active: map[int64]*liveSession{},
+	m := &Module{recordDir: dir, guacdAddr: ga, active: map[int64]*liveSession{},
 		owner: newToken(), storageID: os.Getenv("MATRIX_BASTION_RECORDING_STORAGE_ID"),
 		localRecording: os.Getenv("MATRIX_BASTION_RECORDING_MODE") == "local"}
+	if cfg, err := s3ConfigFromEnv(nil); err != nil {
+		m.s3Err = err
+	} else if cfg != nil {
+		m.s3, m.s3Err = newS3Client(*cfg)
+	}
+	return m
 }
 
 func (m *Module) Name() string { return "bastion" }
@@ -128,14 +145,34 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 	g.GET("/my/assets", rbac.RequirePerm(PermConnect), m.myAssets)
 	// Auth: the authenticated group accepts "Authorization: Bearer" or ?access_token=.
 	g.GET("/sessions/ssh/ws", rbac.RequirePerm(PermConnect), m.sshWS)
+	// RDP / VNC（guacd）图形会话：尚未实现，返回 501
+	g.GET("/sessions/guac/ws", rbac.RequirePerm(PermConnect), m.guacWS)
+	// 在线会话注册表与旁观
+	g.GET("/sessions/online", rbac.RequirePerm(PermAudit), m.listOnline)
+	g.GET("/sessions/:id/watch/ws", rbac.RequirePerm(PermAudit), m.watchWS)
+	g.GET("/sessions/:id/watches", rbac.RequirePerm(PermAudit), m.listWatches)
+	// 文件面板（绑定调用者本人的在线 SSH 会话）与文件传输审计
+	g.GET("/sessions/:id/files", rbac.RequirePerm(PermConnect), m.listFiles)
+	g.GET("/sessions/:id/files/download", rbac.RequirePerm(PermConnect), m.downloadFile)
+	g.POST("/sessions/:id/files/upload", rbac.RequirePerm(PermConnect), m.uploadFile)
+	g.POST("/sessions/:id/files/mkdir", rbac.RequirePerm(PermConnect), m.fileOp("mkdir"))
+	g.POST("/sessions/:id/files/rename", rbac.RequirePerm(PermConnect), m.fileOp("rename"))
+	g.POST("/sessions/:id/files/remove", rbac.RequirePerm(PermConnect), m.fileOp("remove"))
+	g.GET("/file-transfers", rbac.RequirePerm(PermAudit), m.listFileTransfers)
+	g.GET("/file-transfers/:id/sha256", rbac.RequirePerm(PermAudit), m.downloadTransferHash)
 
 	g.GET("/sessions", rbac.RequirePerm(PermAudit), m.listSessions)
 	g.GET("/sessions/:id", rbac.RequirePerm(PermAudit), m.getSession)
 	g.GET("/sessions/:id/commands", rbac.RequirePerm(PermAudit), m.listCommands)
 	g.GET("/sessions/:id/recording", rbac.RequirePerm(PermAudit), m.downloadRecording)
+	g.GET("/sessions/:id/recording/url", rbac.RequirePerm(PermAudit), m.recordingURL)
 	g.POST("/sessions/:id/kill", rbac.RequirePerm(PermKill), m.killSession)
 
 	g.GET("/guacd/health", rbac.RequirePerm(PermRead), m.guacdHealth)
+	// 非交互执行（API Token / 服务账号可调用，供 Warden 等自动化使用）
+	g.POST("/exec", rbac.RequirePerm(PermConnect), m.execHTTP)
+	g.GET("/exec/approvals/:id", rbac.RequirePerm(PermConnect), m.execApprovalStatus)
+	m.registerAITools(d.AITools)
 	m.registerRotation(g)
 
 	// 控制台总览
@@ -200,6 +237,10 @@ func (m *Module) Start(ctx context.Context, d *app.Deps) error {
 	m.store = &pgLifecycleStore{db: d.DB}
 	run, cancel := context.WithCancel(ctx)
 	m.stop = cancel
+	m.startBus(run)
+	if m.s3Err != nil && d.Logger != nil {
+		d.Logger.Warn("bastion: object storage for recordings disabled (invalid configuration); recordings stay local", "error", m.s3Err)
+	}
 	if err := m.recordingReady(); err != nil {
 		d.Logger.Warn("bastion: SSH disabled until shared recording storage is ready", "error", err)
 	}
@@ -277,10 +318,19 @@ func (m *Module) unregister(id int64) (reason string) {
 	defer m.mu.Unlock()
 	if s := m.active[id]; s != nil {
 		reason = s.reason
+		s.closeLiveLocked()
 		m.sessions.Done()
+		if s.watcherCount > 0 || time.Now().Before(s.remoteUntil) {
+			go m.publish(busCtl, busMsg{Kind: "end", Session: id})
+		}
 	}
 	delete(m.active, id)
 	return
+}
+
+// guacWS：RDP / VNC 经 guacd 的图形会话尚未实现，入口先返回 501，前端保持隐藏。
+func (m *Module) guacWS(c *gin.Context) {
+	httpx.Fail(c, httpx.NewError(http.StatusNotImplemented, httpx.CodeBadRequest, "图形会话（RDP/VNC 经 guacd）尚未开放"))
 }
 
 func (m *Module) kill(id int64) bool {

@@ -33,11 +33,17 @@ const MaxApprovalTimeoutMinutes = 1440
 type Settings struct {
 	// CommandApprovalTimeoutMinutes 命令审批全局默认超时（分钟），1–1440；0 表示未设置（使用 10 分钟）。
 	CommandApprovalTimeoutMinutes int `json:"command_approval_timeout_minutes"`
+	// FileTransferMaxMB 文件面板单个文件上传 / 下载上限（MB），1–10240；0 表示使用
+	// MATRIX_BASTION_FILE_MAX_MB 或默认 100 MB。
+	FileTransferMaxMB int `json:"file_transfer_max_mb"`
 }
 
 func (s Settings) validate() error {
 	if s.CommandApprovalTimeoutMinutes < 0 || s.CommandApprovalTimeoutMinutes > MaxApprovalTimeoutMinutes {
 		return httpx.Validation("命令审批默认超时需为 1–1440 分钟（0 表示使用系统默认 10 分钟）")
+	}
+	if s.FileTransferMaxMB < 0 || s.FileTransferMaxMB > 10240 {
+		return httpx.Validation("文件传输大小上限需为 1–10240 MB（0 表示使用系统默认）")
 	}
 	return nil
 }
