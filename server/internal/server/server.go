@@ -25,6 +25,7 @@ import (
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/mcp"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/metrics"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/platform"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/platformops"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/settings"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/users"
@@ -69,6 +70,13 @@ func New(d *app.Deps, c Core, mods []app.Module) *gin.Engine {
 
 	api := e.Group("/api/v1")
 	api.Use(c.Audit.Middleware())
+	// 平台级 WebSocket 一次性票据：POST /auth/ws-ticket 签发，?ticket= 在认证中间件之前兑现（只能用一次、30 秒过期）。
+	wsOpts := platformops.Options{Config: platformops.DefaultConfig(), DB: d.DB, Redis: d.Redis, Logger: d.Logger, Auth: c.Auth}
+	if d.Crypto != nil {
+		wsOpts.Sealer = d.Crypto
+	}
+	wsTickets := platformops.New(wsOpts)
+	api.Use(wsTickets.WSTicketAuth())
 	api.GET("/health", func(ctx *gin.Context) {
 		audit.Skip(ctx)
 		cctx, cancel := context.WithTimeout(ctx.Request.Context(), 2*time.Second)
@@ -100,6 +108,7 @@ func New(d *app.Deps, c Core, mods []app.Module) *gin.Engine {
 	authed.Use(c.Auth.Middleware(), auth.PasswordChangeGate())
 	c.Auth.RegisterIdentityRoutes(public, authed, c.Limiter)
 	c.Auth.RegisterRoutes(authed)
+	wsTickets.RegisterRoutes(authed)
 	c.RBAC.RegisterRoutes(authed)
 	c.Users.RegisterRoutes(authed)
 	c.Settings.RegisterRoutes(authed)
