@@ -1,0 +1,465 @@
+/* ============================================================================
+   星枢统一拓扑（CMDB） — xs-cmdb-topology.css
+   浅色工程风：白 / 浅灰表面、1px 分割线、朱砂橙 #D9531E 强调、点阵画布。
+   配套 public/xs-cmdb-topology.js，仅作用于 #/cmdb 页面。
+   ============================================================================ */
+
+/* ---------------------------------------------------------------------------
+   1. 应用外壳：浅色顶栏 + 冷灰侧栏（仅拓扑页生效，替代设计稿中的深色顶栏）
+   --------------------------------------------------------------------------- */
+.x-app:has(.xcm) .x-top {
+  background: #ffffff !important;
+  color: #1f242d !important;
+  border-bottom: 1px solid #dcdee3 !important;
+}
+
+.x-app:has(.xcm) .x-top .x-wm,
+.x-app:has(.xcm) .x-top .x-who,
+.x-app:has(.xcm) .x-top .x-crumbs,
+.x-app:has(.xcm) .x-top button,
+.x-app:has(.xcm) .x-top select {
+  color: #1f242d !important;
+}
+
+.x-app:has(.xcm) .x-top .x-wm i,
+.x-app:has(.xcm) .x-top small {
+  color: #5b6472 !important;
+}
+
+.x-app:has(.xcm) .x-top .x-envbtn,
+.x-app:has(.xcm) .x-top .x-kbtn,
+.x-app:has(.xcm) .x-top select {
+  background: #fafbfd !important;
+  border: 1px solid #dcdee3 !important;
+}
+
+.x-app:has(.xcm) .x-side,
+.x-app:has(.xcm) .x-rail {
+  background: #f5f6f8 !important;
+}
+
+/* ---------------------------------------------------------------------------
+   2. 页面骨架
+   --------------------------------------------------------------------------- */
+.xcm {
+  background: #f5f6f8;
+  color: #1f242d;
+  font: 13px "Microsoft YaHei UI", sans-serif;
+  min-width: 0;
+  padding: 20px;
+}
+
+.xcm * { box-sizing: border-box; }
+
+.xcm button,
+.xcm select,
+.xcm input {
+  font: inherit;
+}
+
+.xcm button { cursor: pointer; }
+
+.xcm :focus-visible {
+  outline: 2px solid #d9531e;
+  outline-offset: 2px;
+}
+
+.xcm h1 { font-size: 20px; margin: 0; }
+.xcm h2,
+.xcm h3 { font-size: 14px; margin: 0; }
+.xcm p { color: #6b7280; }
+
+.xcm .muted { color: #6b7280; font-size: 11px; }
+
+.xcm .mono {
+  font-family: Consolas, "SF Mono", monospace;
+  overflow-wrap: anywhere;
+}
+
+.xcm-head,
+.xcm-bar,
+.xcm-title,
+.xcm-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.xcm-head { justify-content: space-between; }
+
+.xcm-error { color: #a22120 !important; }
+
+.xcm-empty {
+  padding: 28px 20px;
+  color: #6b7280;
+}
+
+/* ---------------------------------------------------------------------------
+   3. 筛选栏与面板
+   --------------------------------------------------------------------------- */
+.xcm-bar,
+.xcm-panel {
+  background: #ffffff;
+  border: 1px solid #dcdee3;
+}
+
+.xcm-bar {
+  padding: 10px;
+  margin: 14px 0;
+}
+
+.xcm-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #4b5563;
+}
+
+.xcm select,
+.xcm input,
+.xcm button {
+  border: 1px solid #cfd3d9;
+  background: #ffffff;
+  border-radius: 2px;
+  padding: 7px;
+  color: #313843;
+  max-width: 100%;
+}
+
+.xcm button.primary {
+  background: #d9531e;
+  border-color: #d9531e;
+  color: #ffffff;
+}
+
+.xcm button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.xcm-title {
+  padding: 12px 16px;
+  border-bottom: 1px solid #dcdee3;
+}
+
+.xcm-title .spacer { flex: 1; }
+
+.xcm-alert {
+  background: #fff3ec !important;
+  border-color: #f0cdbb !important;
+  color: #a93e16 !important;
+}
+
+/* ---------------------------------------------------------------------------
+   4. 拓扑工作区：画布 + 检查器
+   --------------------------------------------------------------------------- */
+.xcm-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 270px;
+}
+
+.xcm-canvas { min-width: 0; }
+
+.xcm-graph {
+  min-height: 380px;
+  overflow: auto;
+  background-color: #fafbfc;
+  background-image: radial-gradient(#d9dce0 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.xcm-diagram {
+  position: relative;
+  transform-origin: top left;
+}
+
+.xcm-diagram svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+/* 分层栏目标题 */
+.xcm-col {
+  position: absolute;
+  top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #6b7280;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed #e3e6ea;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------------------
+   5. 资源节点卡（宽高与 JS 中 NODE_W / NODE_H 保持一致）
+   --------------------------------------------------------------------------- */
+.xcm-node {
+  position: absolute;
+  width: 192px;
+  height: 74px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 8px 12px;
+  text-align: left;
+  background: #ffffff !important;
+  border: 1px solid #d5dae0 !important;
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(20, 26, 34, 0.05);
+  overflow: hidden;
+}
+
+.xcm-node:hover { border-color: #9aa3ae !important; }
+
+.xcm-node.selected {
+  border: 2px solid #d9531e !important;
+  padding: 7px 11px;
+  box-shadow: 0 0 0 3px rgba(217, 83, 30, 0.14);
+}
+
+.xcm-node.dim { opacity: 0.35; }
+
+.xcm-nrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.xcm-nrow strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: #1f242d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.xcm-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1e8e5a;
+}
+
+.xcm-tag {
+  flex: none;
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: #eef1f5;
+  border: 1px solid #e0e4e9;
+  color: #4b5563;
+}
+
+.xcm-crit {
+  flex: none;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+}
+
+.xcm-crit.c-P0 {
+  color: #cf222e;
+  background: #fdecea;
+  border-color: #f5c6c2;
+}
+
+.xcm-crit.c-P1 {
+  color: #b25e09;
+  background: #fdf3e3;
+  border-color: #f0d9ac;
+}
+
+.xcm-nrow small { color: #6b7280; }
+
+.xcm-ip {
+  font-size: 11px;
+  color: #5b6472;
+}
+
+/* ---------------------------------------------------------------------------
+   6. 关系连线与标签
+   --------------------------------------------------------------------------- */
+.xcm-edge { cursor: pointer; }
+
+.xcm-edge path {
+  fill: none;
+  stroke: #98a1ab;
+  stroke-width: 1.5;
+}
+
+.xcm-edge text {
+  font-family: Consolas, "SF Mono", monospace;
+  font-size: 10px;
+  fill: #66707c;
+  paint-order: stroke;
+  stroke: #fafbfc;
+  stroke-width: 4px;
+}
+
+.xcm-edge.dim path { stroke: #d9dee4; }
+.xcm-edge.dim text { fill: #b6bdc6; }
+
+/* 影响链上的连线：朱砂橙高亮 */
+.xcm-edge.hi path {
+  stroke: #d9531e;
+  stroke-width: 2;
+}
+
+.xcm-edge.hi text { fill: #a93e16; }
+
+.xcm-edge.picked path {
+  stroke: #d9531e;
+  stroke-width: 2.5;
+}
+
+.xcm-edge.picked text { fill: #a93e16; }
+
+/* ---------------------------------------------------------------------------
+   7. 检查器
+   --------------------------------------------------------------------------- */
+.xcm-inspect {
+  border-left: 1px solid #dcdee3;
+  padding: 16px;
+  min-width: 0;
+}
+
+.xcm-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #eef0f2;
+}
+
+.xcm-line span { color: #6b7280; }
+
+.xcm-line b {
+  font-weight: 500;
+  text-align: right;
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   8. 台账与关系维护
+   --------------------------------------------------------------------------- */
+.xcm-ledger { margin-top: 14px; }
+
+.xcm-tablewrap { overflow: auto; }
+
+.xcm table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 650px;
+  text-align: left;
+}
+
+.xcm th,
+.xcm td {
+  padding: 9px 12px;
+  border-top: 1px solid #edf0f2;
+}
+
+.xcm th {
+  background: #f5f6f8;
+  color: #6b7280;
+  font-weight: 400;
+}
+
+.xcm-form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px;
+  align-items: end;
+}
+
+.xcm-form label {
+  display: grid;
+  gap: 4px;
+  color: #4b5563;
+}
+
+.xcm-rel { padding: 0 12px 12px; }
+
+.xcm-rel li {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------------------
+   9. 发现草稿抽屉
+   --------------------------------------------------------------------------- */
+.xcm-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 24, 32, 0.53);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 10000;
+}
+
+.xcm-overlay[hidden] { display: none; }
+
+.xcm-drawer {
+  background: #ffffff;
+  width: min(480px, 100%);
+  height: 100%;
+  overflow: auto;
+  padding: 24px;
+  box-shadow: -8px 0 26px rgba(23, 27, 34, 0.13);
+}
+
+.xcm-drawer .xcm-actions { margin-top: 16px; }
+
+.xcm-draft {
+  border: 1px dashed #6b7280;
+  border-radius: 2px;
+  padding: 16px;
+  margin: 16px 0;
+}
+
+.xcm-notice {
+  border-left: 3px solid #d9531e;
+  background: #fff6f1;
+  padding: 12px;
+  margin: 16px 0;
+  color: #4b5563;
+}
+
+/* ---------------------------------------------------------------------------
+   10. 响应式：窄屏检查器下移，画布保持区域内滚动
+   --------------------------------------------------------------------------- */
+@media (max-width: 1024px) {
+  .xcm-work { grid-template-columns: minmax(0, 1fr) 240px; }
+}
+
+@media (max-width: 700px) {
+  .xcm { padding: 12px; }
+
+  .xcm-work { display: block; }
+
+  .xcm-inspect {
+    border-left: 0;
+    border-top: 1px solid #dcdee3;
+  }
+
+  .xcm button,
+  .xcm select,
+  .xcm input {
+    min-height: 44px;
+  }
+
+  .xcm-drawer { padding: 16px; }
+}

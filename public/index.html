@@ -1768,6 +1768,7 @@
     <link rel="stylesheet" href="xs-cluster-integrations.css" />
     <link rel="stylesheet" href="xs-cicd-pipeline.css" />
     <link rel="stylesheet" href="xs-topology.css" />
+    <link rel="stylesheet" href="xs-cmdb-topology.css" />
     <link rel="stylesheet" href="xs-empty.css" />
     <link rel="stylesheet" href="xs-favorites.css" />
     <link rel="stylesheet" href="xs-login-reference.css" />
@@ -1875,6 +1876,7 @@
     <script src="xs-charts.js"></script>
     <script src="xs-cluster-context.js"></script>
     <script src="xs-api.js"></script>
+    <script src="xs-cmdb-topology.js"></script>
     <script src="xs-empty.js"></script>
     <script src="xs-observability.js"></script>
     <script src="vendor-js-yaml.min.js"></script>
@@ -1970,6 +1972,7 @@
       // Routes: one per page (#/key/sub). Sidebar menus live in CONSOLES below; soon = 即将上线 placeholder text
       const routes = {
         sre: { label: "总览", icon: "pulse", render: renderSRE },
+        cmdb: { label: "统一拓扑", icon: "net", render: (el) => window.XSCmdbTopology.render(el) },
         delivery: { label: "应用", icon: "ship", render: renderDelivery },
         cluster: { label: "集群状态", icon: "cube", render: renderCluster },
         ops: { label: "多集群", icon: "cube", render: (el) => renderMC(el) },
@@ -2002,7 +2005,7 @@
         iam: { label: "用户与权限", icon: "users", render: (el) => renderIam(el) },
         settings: { label: "系统设置", icon: "gear", render: renderSettings },
       };
-      const REAL_DATA_ROUTES = new Set(["sre", "ops", "observe", "logs", "ai", "automation", "coding", "project", "bugs", "traffic", "trace", "netpol", "bastion", "aiops", "workbench", "requirements", "testing"]);
+      const REAL_DATA_ROUTES = new Set(["sre", "ops", "observe", "logs", "ai", "automation", "coding", "project", "bugs", "traffic", "trace", "netpol", "bastion", "aiops", "workbench", "requirements", "testing", "cmdb"]);
       // 研发中心实时模式由 xs-devcenter.js 渲染（含 AI 开发 #/coding/ai 与 #/requirements/ai、统计报表 #/project/stats）
       ["workbench", "requirements", "coding", "project", "bugs", "testing"].forEach((k) => {
         const orig = routes[k].render;
@@ -16338,6 +16341,7 @@ spec:
         ] },
         { k: "ops", t: "运维中心", c: "#0d9488", items: [
           { t: "总览", i: "pulse", h: "#/sre" },
+          { t: "统一拓扑", i: "net", h: "#/cmdb" },
           { t: "集群", i: "cube", kids: (([l, cfg, components, registries, n, p, h, r]) => [rn(l, "集群列表"), cfg, components, registries, n, p, rn(h, "主机"), { t: MC_PAGE.t, i: "globe", h: MC_PAGE.h, s: MC_PAGE.s }, rn(r, "集群 RBAC")])(k8L("list", "integrations", "components", "registries", "nodes", "nodepools", "hosts", "rbac")) },
           { t: "工作负载", i: "apps", kids: (([w, net, storage, c, d, p, h, a, cr, b]) => [w, net, storage, c, rn(d, "CRD"), rn(p, "项目与配额"), rn(h, "Helm 应用"), { t: "中间件", i: "mq", h: "#/middleware", s: "Kafka、RabbitMQ 与 RocketMQ 实例的节点、Topic/队列与消费堆积", free: true }, a, cr, b])(k8L("workloads", "network", "storage", "config", "crd", "projects", "helm", "hpa", "cron", "backup")) },
           // 应用 lists every app with its status (old #/appstatus redirects here); 构建 / 制品 hold every app's builds, filtered by app from its detail page
