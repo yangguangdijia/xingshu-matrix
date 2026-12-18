@@ -2005,7 +2005,7 @@
         iam: { label: "用户与权限", icon: "users", render: (el) => renderIam(el) },
         settings: { label: "系统设置", icon: "gear", render: renderSettings },
       };
-      const REAL_DATA_ROUTES = new Set(["sre", "ops", "observe", "logs", "ai", "automation", "coding", "project", "bugs", "traffic", "trace", "netpol", "bastion", "aiops", "workbench", "requirements", "testing"]);
+      const REAL_DATA_ROUTES = new Set(["sre", "ops", "observe", "logs", "ai", "automation", "coding", "project", "bugs", "traffic", "trace", "netpol", "bastion", "aiops", "workbench", "requirements", "testing", "cmdb"]);
       // 研发中心实时模式由 xs-devcenter.js 渲染（含 AI 开发 #/coding/ai 与 #/requirements/ai、统计报表 #/project/stats）
       ["workbench", "requirements", "coding", "project", "bugs", "testing"].forEach((k) => {
         const orig = routes[k].render;
