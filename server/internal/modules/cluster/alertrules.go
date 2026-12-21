@@ -103,6 +103,9 @@ func (m *Module) listAlertRules(c *gin.Context) {
 	}
 	out := make([]AlertRule, 0, 32)
 	for _, item := range list.Items {
+		if !rbac.PrincipalFrom(c).CanIn(PermClusterRead, cl.ID, item.GetNamespace()) {
+			continue
+		}
 		groups, _, _ := unstructured.NestedSlice(item.Object, "spec", "groups")
 		for _, g := range groups {
 			gm, _ := g.(map[string]any)

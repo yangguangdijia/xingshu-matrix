@@ -16,6 +16,7 @@ import (
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
 // Configuration objects are namespaced data. Secret values never leave the
@@ -101,7 +102,7 @@ func secretRow(sec corev1.Secret) SecretRow {
 // ---------------------------------------------------------------- read handlers
 
 func (m *Module) listConfigMaps(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -113,6 +114,9 @@ func (m *Module) listConfigMaps(c *gin.Context) {
 	keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
 	items := make([]ConfigMapRow, 0, len(list.Items))
 	for _, cm := range list.Items {
+		if !canReadNamespace(rbac.PrincipalFrom(c), cl.ID, cm.Namespace, PermWorkloadRead, PermConfigRead) {
+			continue
+		}
 		row := configMapRow(cm)
 		if keyword != "" && !strings.Contains(strings.ToLower(row.Namespace+"/"+row.Name+" "+strings.Join(row.Keys, " ")), keyword) {
 			continue
@@ -129,8 +133,12 @@ func (m *Module) listConfigMaps(c *gin.Context) {
 }
 
 func (m *Module) getConfigMap(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	if !canReadNamespace(rbac.PrincipalFrom(c), cl.ID, c.Param("ns"), PermWorkloadRead, PermConfigRead) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
 		return
 	}
 	cm, err := kc.cs.CoreV1().ConfigMaps(c.Param("ns")).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
@@ -142,7 +150,7 @@ func (m *Module) getConfigMap(c *gin.Context) {
 }
 
 func (m *Module) listSecrets(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -154,6 +162,9 @@ func (m *Module) listSecrets(c *gin.Context) {
 	keyword := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
 	items := make([]SecretRow, 0, len(list.Items))
 	for _, sec := range list.Items {
+		if !canReadNamespace(rbac.PrincipalFrom(c), cl.ID, sec.Namespace, PermWorkloadRead, PermConfigRead) {
+			continue
+		}
 		row := secretRow(sec)
 		if keyword != "" && !strings.Contains(strings.ToLower(row.Namespace+"/"+row.Name+" "+strings.Join(row.Keys, " ")+" "+row.Type), keyword) {
 			continue
@@ -170,8 +181,12 @@ func (m *Module) listSecrets(c *gin.Context) {
 }
 
 func (m *Module) getSecret(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	if !canReadNamespace(rbac.PrincipalFrom(c), cl.ID, c.Param("ns"), PermWorkloadRead, PermConfigRead) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
 		return
 	}
 	sec, err := kc.cs.CoreV1().Secrets(c.Param("ns")).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})

@@ -228,6 +228,48 @@ func (p *Principal) HasClusterWide(id int64) bool {
 	return false
 }
 
+// CanClusterIn reports whether perm applies to at least part of the cluster.
+func (p *Principal) CanClusterIn(perm string, clusterID int64) bool {
+	if p == nil || !p.Can(perm) {
+		return false
+	}
+	if !p.Restricted() {
+		return true
+	}
+	for i := range p.Scopes.Grants {
+		g := &p.Scopes.Grants[i]
+		if !Match(g.Permissions, perm) {
+			continue
+		}
+		if g.coversCluster(clusterID) {
+			return true
+		}
+		for _, ns := range g.Namespaces {
+			if ns.ClusterID == clusterID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// CanClusterWideIn reports whether perm applies to the whole cluster.
+func (p *Principal) CanClusterWideIn(perm string, clusterID int64) bool {
+	if p == nil || !p.Can(perm) {
+		return false
+	}
+	if !p.Restricted() {
+		return true
+	}
+	for i := range p.Scopes.Grants {
+		g := &p.Scopes.Grants[i]
+		if g.coversCluster(clusterID) && Match(g.Permissions, perm) {
+			return true
+		}
+	}
+	return false
+}
+
 // CanNamespace reports whether the principal may see namespace ns of cluster clusterID.
 func (p *Principal) CanNamespace(clusterID int64, ns string) bool {
 	if p == nil {
@@ -247,11 +289,11 @@ func (p *Principal) CanNamespace(clusterID int64, ns string) bool {
 // CanIn reports whether the principal holds perm inside namespace ns of cluster
 // clusterID. Unrestricted principals fall back to the global check.
 func (p *Principal) CanIn(perm string, clusterID int64, ns string) bool {
-	if p == nil {
+	if p == nil || !p.Can(perm) {
 		return false
 	}
 	if !p.Restricted() {
-		return p.Can(perm)
+		return true
 	}
 	for i := range p.Scopes.Grants {
 		g := &p.Scopes.Grants[i]

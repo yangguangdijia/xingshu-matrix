@@ -220,7 +220,13 @@ func (m *Module) listCertificates(c *gin.Context) {
 		httpx.Fail(c, kubeErr(err))
 		return
 	}
-	respondCertificateList(c, items)
+	visible := make([]certificateListItem, 0, len(items))
+	for _, item := range items {
+		if canReadNamespace(rbac.PrincipalFrom(c), cl.ID, item.Namespace, PermWorkloadRead, PermConfigRead) {
+			visible = append(visible, item)
+		}
+	}
+	respondCertificateList(c, visible)
 }
 
 func readCertificateMetadata(ctx context.Context, kc *kubeClients) ([]certificateListItem, error) {
@@ -332,6 +338,10 @@ func (m *Module) importCertificate(c *gin.Context) {
 	}
 	if err := validateConfigIdentity(input.Namespace, input.Name); err != nil {
 		httpx.Fail(c, err)
+		return
+	}
+	if !rbac.PrincipalFrom(c).CanIn(PermConfigWrite, cl.ID, input.Namespace) {
+		httpx.Fail(c, httpx.Forbidden("namespace write permission is required"))
 		return
 	}
 	input.Purpose = strings.TrimSpace(input.Purpose)

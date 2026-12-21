@@ -401,6 +401,26 @@ func (s *Service) ScopedPrincipal(ctx context.Context, base *Principal) (*Princi
 	return BuildScopedPrincipal(base, in), nil
 }
 
+// FreshUserPrincipal reloads current user roles and data scopes without the scope cache.
+func (s *Service) FreshUserPrincipal(ctx context.Context, userID int64, username string) (*Principal, error) {
+	var active bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND status='active')`, userID).Scan(&active); err != nil {
+		return nil, err
+	}
+	if !active {
+		return nil, httpx.Forbidden("applicant is not active")
+	}
+	roles, permissions, env, err := s.UserAccess(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	in, err := s.loadScopeInput(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return BuildScopedPrincipal(&Principal{UserID: userID, Username: username, Roles: roles, Permissions: permissions, EnvScope: env}, in), nil
+}
+
 // ScopeMiddleware applies data scopes to the authenticated principal. Mount it
 // right after the auth middleware. With no workspaces or scoped bindings
 // configured it is a pass-through (one cached EXISTS query per 15s).

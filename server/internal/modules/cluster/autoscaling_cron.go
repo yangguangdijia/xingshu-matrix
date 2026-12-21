@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
 type HorizontalPodAutoscalerRow struct {
@@ -115,7 +116,7 @@ func cronJobRunRow(item batchv1.Job) CronJobRunRow {
 }
 
 func (m *Module) listHPAs(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -126,7 +127,9 @@ func (m *Module) listHPAs(c *gin.Context) {
 	}
 	items := make([]HorizontalPodAutoscalerRow, 0, len(list.Items))
 	for _, item := range list.Items {
-		items = append(items, hpaRow(item))
+		if rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, item.Namespace) {
+			items = append(items, hpaRow(item))
+		}
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Namespace == items[j].Namespace {
@@ -138,7 +141,7 @@ func (m *Module) listHPAs(c *gin.Context) {
 }
 
 func (m *Module) listCronJobs(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -149,7 +152,9 @@ func (m *Module) listCronJobs(c *gin.Context) {
 	}
 	items := make([]CronJobRow, 0, len(list.Items))
 	for _, item := range list.Items {
-		items = append(items, cronJobRow(item))
+		if rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, item.Namespace) {
+			items = append(items, cronJobRow(item))
+		}
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Namespace == items[j].Namespace {
@@ -161,8 +166,12 @@ func (m *Module) listCronJobs(c *gin.Context) {
 }
 
 func (m *Module) listCronJobRuns(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	if !rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, c.Param("ns")) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
 		return
 	}
 	ctx := c.Request.Context()

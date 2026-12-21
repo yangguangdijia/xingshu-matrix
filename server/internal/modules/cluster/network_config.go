@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -214,7 +215,7 @@ var networkResources = map[string][]networkResource{
 // Optional controllers are discovered by reading their actual resource APIs.
 // Missing APIs, missing permissions and empty resource lists stay distinct.
 func (m *Module) networkConfiguration(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -227,10 +228,79 @@ func (m *Module) networkConfiguration(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
 	results := make([]gin.H, 0, len(resources))
+	p := rbac.PrincipalFrom(c)
 	for _, resource := range resources {
-		results = append(results, readNetworkResource(ctx, kc.dyn, resource, c.Query("namespace")))
+		if resource.ClusterScoped && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) {
+			continue
+		}
+		namespace := c.Query("namespace")
+		if !resource.ClusterScoped && namespace != "" && !p.CanIn(PermWorkloadRead, cl.ID, namespace) {
+			httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
+			return
+		}
+		namespaces := readableNamespaces(p, cl.ID, PermWorkloadRead)
+		var result gin.H
+		if resource.ClusterScoped || namespace != "" || namespaces == nil {
+			result = readNetworkResource(ctx, kc.dyn, resource, namespace)
+		} else {
+			result = readNetworkResourceNamespaces(ctx, kc.dyn, resource, namespaces)
+		}
+		if !resource.ClusterScoped {
+			if items, ok := result["items"].([]map[string]any); ok {
+				visible := items[:0]
+				for _, item := range items {
+					meta, _ := item["metadata"].(map[string]any)
+					ns, _ := meta["namespace"].(string)
+					if p.CanIn(PermWorkloadRead, cl.ID, ns) {
+						visible = append(visible, item)
+					}
+				}
+				result["items"] = visible
+			}
+		}
+		results = append(results, result)
 	}
 	httpx.OK(c, gin.H{"view": view, "resources": results})
+}
+
+func readNetworkResourceNamespaces(ctx context.Context, client dynamic.Interface, resource networkResource, namespaces []string) gin.H {
+	version := resource.Version
+	if resource.Group != "" {
+		version = resource.Group + "/" + version
+	}
+	out := gin.H{"api_version": version, "kind": resource.Kind, "resource": resource.Resource, "cluster_scoped": false, "available": true, "state": "available", "items": []map[string]any{}, "truncated": false}
+	items := []map[string]any{}
+	for i, ns := range namespaces {
+		if i >= 1000 {
+			out["truncated"] = true
+			break
+		}
+		part := readNetworkResource(ctx, client, resource, ns)
+		if available, _ := part["available"].(bool); !available {
+			return part
+		}
+		partItems, _ := part["items"].([]map[string]any)
+		filtered := partItems[:0]
+		for _, item := range partItems {
+			meta, _ := item["metadata"].(map[string]any)
+			if itemNS, _ := meta["namespace"].(string); itemNS == ns {
+				filtered = append(filtered, item)
+			}
+		}
+		partItems = filtered
+		remaining := 1000 - len(items)
+		if len(partItems) > remaining {
+			items = append(items, partItems[:remaining]...)
+			out["truncated"] = true
+			break
+		}
+		items = append(items, partItems...)
+		if truncated, _ := part["truncated"].(bool); truncated {
+			out["truncated"] = true
+		}
+	}
+	out["items"] = items
+	return out
 }
 
 func readNetworkResource(ctx context.Context, client dynamic.Interface, resource networkResource, namespace string) gin.H {
@@ -335,6 +405,11 @@ func (m *Module) networkConfigurationDetail(c *gin.Context) {
 	}
 	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if resource.ClusterScoped && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) || !resource.ClusterScoped && !p.CanIn(PermWorkloadRead, cl.ID, identity.Namespace) {
+		httpx.Fail(c, httpx.Forbidden("resource scope permission is required"))
 		return
 	}
 	result := readNetworkConfigurationDetail(c.Request.Context(), kc, resource, identity)

@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
 // Storage resources are part of the cluster module: they share the cluster
@@ -289,8 +290,13 @@ func snapshotCapability(ctx context.Context, kc *kubeClients) SnapshotCapability
 // ---------------------------------------------------------------- read handlers
 
 func (m *Module) listStorageClasses(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if !p.CanClusterWideIn(PermWorkloadRead, cl.ID) && !p.CanClusterWideIn(PermStorageRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
 		return
 	}
 	list, err := kc.cs.StorageV1().StorageClasses().List(c.Request.Context(), metav1.ListOptions{})
@@ -307,8 +313,13 @@ func (m *Module) listStorageClasses(c *gin.Context) {
 }
 
 func (m *Module) listPersistentVolumes(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if !p.CanClusterWideIn(PermWorkloadRead, cl.ID) && !p.CanClusterWideIn(PermStorageRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
 		return
 	}
 	list, err := kc.cs.CoreV1().PersistentVolumes().List(c.Request.Context(), metav1.ListOptions{})
@@ -336,7 +347,7 @@ func (m *Module) listPersistentVolumes(c *gin.Context) {
 }
 
 func (m *Module) listPersistentVolumeClaims(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -349,6 +360,9 @@ func (m *Module) listPersistentVolumeClaims(c *gin.Context) {
 	phase, class, keyword := c.Query("phase"), c.Query("storage_class"), strings.ToLower(strings.TrimSpace(c.Query("keyword")))
 	items := make([]PersistentVolumeClaimRow, 0, len(list.Items))
 	for _, pvc := range list.Items {
+		if !canReadNamespace(rbac.PrincipalFrom(c), cl.ID, pvc.Namespace, PermWorkloadRead, PermStorageRead) {
+			continue
+		}
 		row := pvcRow(pvc)
 		if phase != "" && row.Phase != phase {
 			continue
@@ -371,15 +385,20 @@ func (m *Module) listPersistentVolumeClaims(c *gin.Context) {
 }
 
 func (m *Module) storageCapabilities(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if !p.CanClusterWideIn(PermWorkloadRead, cl.ID) && !p.CanClusterWideIn(PermStorageRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
 		return
 	}
 	httpx.OK(c, gin.H{"snapshots": snapshotCapability(c.Request.Context(), kc)})
 }
 
 func (m *Module) listVolumeSnapshots(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -395,7 +414,9 @@ func (m *Module) listVolumeSnapshots(c *gin.Context) {
 	}
 	items := make([]VolumeSnapshotRow, 0, len(list.Items))
 	for _, item := range list.Items {
-		items = append(items, snapshotRow(item))
+		if canReadNamespace(rbac.PrincipalFrom(c), cl.ID, item.GetNamespace(), PermWorkloadRead, PermStorageRead) {
+			items = append(items, snapshotRow(item))
+		}
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Namespace == items[j].Namespace {

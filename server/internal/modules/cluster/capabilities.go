@@ -19,6 +19,7 @@ import (
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
 const (
@@ -647,8 +648,12 @@ func veleroCapability(resources map[string]ClusterCapability) ClusterCapability 
 }
 
 func (m *Module) clusterCapabilities(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	if !rbac.PrincipalFrom(c).CanClusterWideIn(PermWorkloadRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
 		return
 	}
 	httpx.OK(c, gin.H{"capabilities": clusterCapabilities(c.Request.Context(), kc)})

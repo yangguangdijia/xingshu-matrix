@@ -334,8 +334,8 @@ func (m *Module) clusterFor(c *gin.Context) (*Cluster, bool) {
 		httpx.Fail(c, err)
 		return nil, false
 	}
-	if p := rbac.PrincipalFrom(c); p != nil && !p.CanEnv(cl.Env) {
-		httpx.Fail(c, httpx.Forbidden("no access to environment "+cl.Env))
+	if err := resourceClusterAccess(rbac.PrincipalFrom(c), cl); err != nil {
+		httpx.Fail(c, err)
 		return nil, false
 	}
 	audit.SetResource(c, "cluster", fmt.Sprint(cl.ID))
@@ -704,6 +704,7 @@ func (m *Module) listClusters(c *gin.Context) {
 		scope = pr.EnvScope
 	}
 	where, args := clusterListFilter(c.Query("env"), c.Query("keyword"), scope)
+	where, args = scopeClusterList(where, args, rbac.PrincipalFrom(c))
 	var total int64
 	if err := m.d.DB.QueryRow(ctx, `SELECT count(*) FROM cluster_clusters `+where, args...).Scan(&total); err != nil {
 		httpx.Fail(c, httpx.Internal(err))
@@ -731,6 +732,34 @@ func (m *Module) listClusters(c *gin.Context) {
 		m.markAgentOnline(ctx, &items[i])
 	}
 	httpx.OK(c, httpx.NewPageResult(items, total, p))
+}
+
+func scopeClusterList(where string, args []any, pr *rbac.Principal) (string, []any) {
+	if pr != nil && pr.Restricted() {
+		ids := []int64{}
+		for _, id := range pr.VisibleClusterIDs() {
+			for _, grant := range pr.Scopes.Grants {
+				if rbac.Match(grant.Permissions, PermClusterRead) {
+					if grant.Type == rbac.ScopeCluster && grant.ClusterID == id && pr.CanClusterWideIn(PermClusterRead, id) {
+						ids = append(ids, id)
+						break
+					}
+					for _, ns := range grant.Namespaces {
+						if ns.ClusterID == id && pr.CanIn(PermClusterRead, id, ns.Namespace) {
+							ids = append(ids, id)
+							break
+						}
+					}
+				}
+				if len(ids) > 0 && ids[len(ids)-1] == id {
+					break
+				}
+			}
+		}
+		args = append(args, ids)
+		where += fmt.Sprintf(" AND id = ANY($%d::bigint[])", len(args))
+	}
+	return where, args
 }
 
 func clusterListFilter(env, keyword string, envScope []string) (string, []any) {
@@ -761,6 +790,10 @@ func containsEnv(scope []string, env string) bool {
 
 func (m *Module) getCluster(c *gin.Context) {
 	if cl, ok := m.clusterFor(c); ok {
+		if !rbac.PrincipalFrom(c).CanClusterIn(PermClusterRead, cl.ID) {
+			httpx.Fail(c, httpx.Forbidden("cluster read permission is required"))
+			return
+		}
 		m.markAgentOnline(c.Request.Context(), cl)
 		httpx.OK(c, cl)
 	}
@@ -939,6 +972,10 @@ func (m *Module) probe(ctx context.Context, cl *Cluster) map[string]any {
 
 func (m *Module) testCluster(c *gin.Context) {
 	if cl, ok := m.clusterFor(c); ok {
+		if !rbac.PrincipalFrom(c).CanClusterIn(PermClusterRead, cl.ID) {
+			httpx.Fail(c, httpx.Forbidden("cluster read permission is required"))
+			return
+		}
 		httpx.OK(c, m.probe(c.Request.Context(), cl))
 	}
 }
@@ -1028,6 +1065,10 @@ func (m *Module) change(action string) gin.HandlerFunc {
 			httpx.Fail(c, err)
 			return
 		}
+		if err := authorizeChange(rbac.PrincipalFrom(c), cl, pl); err != nil {
+			httpx.Fail(c, err)
+			return
+		}
 		if pl.Action == "network_configuration_apply" {
 			var params networkConfigurationApplyParams
 			if err := decodeParams(pl.Params, &params); err != nil {
@@ -1076,6 +1117,9 @@ func (m *Module) runChange(ctx context.Context, p *rbac.Principal, cl *Cluster, 
 	if strings.TrimSpace(cl.Env) == "" {
 		return nil, nil, httpx.Forbidden("集群未设置环境，无法执行变更审批")
 	}
+	if err := authorizeChange(p, cl, pl); err != nil {
+		return nil, nil, err
+	}
 	title := fmt.Sprintf("[%s] %s %s", cl.Name, pl.Action, strings.Trim(strings.Join([]string{pl.Namespace, pl.Kind, pl.Name}, "/"), "/"))
 	t, pending, err := m.d.Approval.Gate(ctx, p, approval.CreateInput{Type: changeType, Title: title, Env: cl.Env, Reason: reason, Payload: pl})
 	if err != nil {
@@ -1100,14 +1144,12 @@ func (m *Module) onApproved(ctx context.Context, t *approval.Ticket) (any, error
 	if m.d.RBAC == nil || cl.Env != t.Env || cl.Name != pl.Cluster {
 		return nil, httpx.Conflict("cluster identity or approval environment changed")
 	}
-	_, permissions, scope, err := m.d.RBAC.UserAccess(ctx, t.ApplicantID)
+	p, err := m.d.RBAC.FreshUserPrincipal(ctx, t.ApplicantID, t.ApplicantName)
 	if err != nil {
 		return nil, err
 	}
-	p := &rbac.Principal{UserID: t.ApplicantID, Username: t.ApplicantName, Permissions: permissions, EnvScope: scope}
-	permission := changePermission(pl.Action)
-	if !p.Can(permission) || !p.CanEnv(cl.Env) {
-		return nil, httpx.Forbidden("applicant permissions or environment scope revoked")
+	if err := authorizeChange(p, cl, pl); err != nil {
+		return nil, err
 	}
 	if pl.Action == "ns_create" {
 		if m.d.Audit == nil || m.d.DB == nil {

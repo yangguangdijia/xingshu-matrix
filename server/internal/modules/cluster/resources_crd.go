@@ -81,6 +81,11 @@ func (m *Module) listResourceCRDs(c *gin.Context) {
 	if !ok {
 		return
 	}
+	p := rbac.PrincipalFrom(c)
+	if !p.CanClusterWideIn(PermClusterRead, cl.ID) && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
+		return
+	}
 	rows, truncated, err := readResourceCRDs(c.Request.Context(), kc)
 	if err != nil {
 		httpx.Fail(c, err)
@@ -96,6 +101,11 @@ func (m *Module) getResourceCRD(c *gin.Context) {
 	}
 	cl, kc, ok := m.resourceKube(c)
 	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if !p.CanClusterWideIn(PermClusterRead, cl.ID) && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
 		return
 	}
 	if kc.dyn == nil {
