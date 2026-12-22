@@ -1,4 +1,4 @@
-VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo v1.34.1)
+VERSION ?= $(shell git describe --tags --always 2>/dev/null || echo v1.34.2)
 LDFLAGS := -s -w -X github.com/yangguangdijia/xingshu-matrix/server/internal/version.Version=$(VERSION)
 
 .PHONY: build test vet run docker package
