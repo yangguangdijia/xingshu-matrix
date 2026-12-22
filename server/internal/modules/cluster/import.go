@@ -404,6 +404,7 @@ func (m *Module) clusterHealth(c *gin.Context) {
 		scope = principal.EnvScope
 	}
 	where, args := clusterListFilter(c.Query("env"), c.Query("keyword"), scope)
+	where, args = scopeClusterList(where, args, rbac.PrincipalFrom(c))
 	var total int64
 	if err := m.d.DB.QueryRow(ctx, `SELECT count(*) FROM cluster_clusters `+where, args...).Scan(&total); err != nil {
 		httpx.Fail(c, httpx.Internal(err))

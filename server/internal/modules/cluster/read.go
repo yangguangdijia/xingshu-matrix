@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
 // ---------------------------------------------------------------- nodes
@@ -150,6 +151,15 @@ func (m *Module) withKube(c *gin.Context) (*Cluster, *kubeClients, bool) {
 	if !ok {
 		return nil, nil, false
 	}
+	p := rbac.PrincipalFrom(c)
+	if p.Restricted() {
+		for _, key := range []string{"ns", "namespace"} {
+			if ns := c.Param(key); ns != "" && !p.CanNamespace(cl.ID, ns) {
+				httpx.Fail(c, httpx.Forbidden("namespace access is required"))
+				return nil, nil, false
+			}
+		}
+	}
 	kc, err := m.kube(c.Request.Context(), cl)
 	if err != nil {
 		httpx.Fail(c, httpx.BadRequest("cluster client: "+err.Error()))
@@ -201,7 +211,7 @@ func namespaceRow(ns corev1.Namespace) map[string]any {
 }
 
 func (m *Module) listNamespaces(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -212,7 +222,9 @@ func (m *Module) listNamespaces(c *gin.Context) {
 	}
 	items := make([]map[string]any, 0, len(l.Items))
 	for _, ns := range l.Items {
-		items = append(items, namespaceRow(ns))
+		if rbac.PrincipalFrom(c).CanIn(PermNSRead, cl.ID, ns.Name) {
+			items = append(items, namespaceRow(ns))
+		}
 	}
 	httpx.OK(c, gin.H{"items": items, "total": len(items)})
 }
@@ -236,6 +248,7 @@ type EventRow struct {
 type eventQuery struct {
 	Namespace, Kind, Name, Type string
 	Limit                       int
+	AllowNamespace              func(string) bool
 }
 
 func listEventRows(ctx context.Context, cs kubernetes.Interface, q eventQuery) ([]EventRow, error) {
@@ -255,6 +268,9 @@ func listEventRows(ctx context.Context, cs kubernetes.Interface, q eventQuery) (
 	}
 	rows := make([]EventRow, 0, len(l.Items))
 	for _, e := range l.Items {
+		if q.AllowNamespace != nil && !q.AllowNamespace(e.Namespace) {
+			continue
+		}
 		last := e.LastTimestamp.Time
 		if last.IsZero() {
 			last = e.EventTime.Time
@@ -285,18 +301,30 @@ func listEventRows(ctx context.Context, cs kubernetes.Interface, q eventQuery) (
 }
 
 func (m *Module) listEvents(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if ns := c.Query("namespace"); ns != "" && !p.CanIn(PermWorkloadRead, cl.ID, ns) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
 		return
 	}
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	rows, err := listEventRows(c.Request.Context(), kc.cs, eventQuery{Namespace: c.Query("namespace"), Kind: c.Query("kind"),
-		Name: c.Query("name"), Type: c.Query("type"), Limit: limit})
+		Name: c.Query("name"), Type: c.Query("type"), Limit: limit,
+		AllowNamespace: func(ns string) bool { return p.CanIn(PermWorkloadRead, cl.ID, ns) }})
 	if err != nil {
 		httpx.Fail(c, kubeErr(err))
 		return
 	}
-	httpx.OK(c, gin.H{"items": rows, "total": len(rows)})
+	visible := rows[:0]
+	for _, row := range rows {
+		if p.CanIn(PermWorkloadRead, cl.ID, row.Namespace) {
+			visible = append(visible, row)
+		}
+	}
+	httpx.OK(c, gin.H{"items": visible, "total": len(visible)})
 }
 
 // ---------------------------------------------------------------- workloads
@@ -487,17 +515,41 @@ func (m *Module) listWorkloads(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
-	rows, n, err := listWorkloadRows(c.Request.Context(), kc.cs, kind, c.Query("namespace"),
+	p := rbac.PrincipalFrom(c)
+	if ns := c.Query("namespace"); ns != "" && !p.CanIn(PermWorkloadRead, cl.ID, ns) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
+		return
+	}
+	rows, _, err := listWorkloadRows(c.Request.Context(), kc.cs, kind, c.Query("namespace"),
 		metav1.ListOptions{LabelSelector: c.Query("label_selector"), FieldSelector: c.Query("field_selector")})
 	if err != nil {
 		httpx.Fail(c, kubeErr(err))
 		return
 	}
-	httpx.OK(c, gin.H{"items": rows, "total": n})
+	switch list := rows.(type) {
+	case []PodRow:
+		visible := list[:0]
+		for _, row := range list {
+			if p.CanIn(PermWorkloadRead, cl.ID, row.Namespace) {
+				visible = append(visible, row)
+			}
+		}
+		httpx.OK(c, gin.H{"items": visible, "total": len(visible)})
+	case []WorkloadRow:
+		visible := list[:0]
+		for _, row := range list {
+			if p.CanIn(PermWorkloadRead, cl.ID, row.Namespace) {
+				visible = append(visible, row)
+			}
+		}
+		httpx.OK(c, gin.H{"items": visible, "total": len(visible)})
+	default:
+		httpx.Fail(c, resourceUnavailable())
+	}
 }
 
 func (m *Module) getWorkloadYAML(c *gin.Context) {
@@ -506,8 +558,12 @@ func (m *Module) getWorkloadYAML(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	if !rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, c.Param("ns")) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
 		return
 	}
 	obj, err := kc.dyn.Resource(workloadGVR[kind]).Namespace(c.Param("ns")).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
@@ -533,8 +589,12 @@ func (m *Module) getWorkloadYAML(c *gin.Context) {
 const maxLogBytes = 5 << 20
 
 func (m *Module) podLogs(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	if !rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, c.Param("ns")) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
 		return
 	}
 	opts := &corev1.PodLogOptions{Container: c.Query("container"), Previous: c.Query("previous") == "true",

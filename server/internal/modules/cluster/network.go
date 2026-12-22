@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
 // NetworkServiceRow is the service discovery data used by the topology view.
@@ -90,7 +91,7 @@ func networkPolicyRow(p networkingv1.NetworkPolicy) NetworkPolicyRow {
 }
 
 func (m *Module) listNetworkServices(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -101,7 +102,9 @@ func (m *Module) listNetworkServices(c *gin.Context) {
 	}
 	items := make([]NetworkServiceRow, 0, len(services.Items))
 	for _, s := range services.Items {
-		items = append(items, networkServiceRow(s))
+		if rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, s.Namespace) {
+			items = append(items, networkServiceRow(s))
+		}
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Namespace == items[j].Namespace {
@@ -113,7 +116,7 @@ func (m *Module) listNetworkServices(c *gin.Context) {
 }
 
 func (m *Module) listNetworkPolicies(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -124,7 +127,9 @@ func (m *Module) listNetworkPolicies(c *gin.Context) {
 	}
 	items := make([]NetworkPolicyRow, 0, len(policies.Items))
 	for _, p := range policies.Items {
-		items = append(items, networkPolicyRow(p))
+		if rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, p.Namespace) {
+			items = append(items, networkPolicyRow(p))
+		}
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Namespace == items[j].Namespace {

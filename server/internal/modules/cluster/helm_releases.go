@@ -115,6 +115,9 @@ func resourceClusterAccess(p *rbac.Principal, cl *Cluster) error {
 	if strings.TrimSpace(cl.Env) == "" || !p.CanEnv(cl.Env) {
 		return httpx.Forbidden("cluster environment access is required")
 	}
+	if !p.CanCluster(cl.ID) {
+		return httpx.Forbidden("cluster access is required")
+	}
 	return nil
 }
 
@@ -290,6 +293,32 @@ func readHelmRevisionsFor(ctx context.Context, kc *kubeClients, namespace, relea
 	return out, truncated, nil
 }
 
+func readHelmNamespaces(ctx context.Context, kc *kubeClients, namespaces []string) ([]HelmReleaseRevision, bool, error) {
+	if kc == nil || kc.cs == nil {
+		return nil, false, resourceUnavailable()
+	}
+	ctx, cancel := context.WithTimeout(ctx, resourceReadTimeout)
+	defer cancel()
+	rows := []HelmReleaseRevision{}
+	truncated := false
+	for i, ns := range namespaces {
+		if i >= resourceListCap {
+			return rows, true, nil
+		}
+		part, partTruncated, err := readHelmRevisions(ctx, kc, ns)
+		if err != nil {
+			return nil, false, err
+		}
+		remaining := resourceListCap - len(rows)
+		if len(part) > remaining {
+			return append(rows, part[:remaining]...), true, nil
+		}
+		rows = append(rows, part...)
+		truncated = truncated || partTruncated
+	}
+	return rows, truncated, nil
+}
+
 func aggregateHelmReleases(revisions []HelmReleaseRevision, truncated bool) []HelmReleaseRow {
 	out := []HelmReleaseRow{}
 	index := map[string]int{}
@@ -321,12 +350,32 @@ func (m *Module) listHelmReleases(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rows, truncated, err := readHelmRevisions(c.Request.Context(), kc, c.Query("namespace"))
+	p := rbac.PrincipalFrom(c)
+	ns := c.Query("namespace")
+	if ns != "" && !p.CanIn(PermWorkloadRead, cl.ID, ns) && !p.CanIn(PermConfigRead, cl.ID, ns) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
+		return
+	}
+	var rows []HelmReleaseRevision
+	var truncated bool
+	var err error
+	namespaces := readableNamespaces(p, cl.ID, PermWorkloadRead, PermConfigRead)
+	if ns != "" || namespaces == nil {
+		rows, truncated, err = readHelmRevisions(c.Request.Context(), kc, ns)
+	} else {
+		rows, truncated, err = readHelmNamespaces(c.Request.Context(), kc, namespaces)
+	}
 	if err != nil {
 		httpx.Fail(c, err)
 		return
 	}
-	httpx.OK(c, gin.H{"cluster_id": cl.ID, "items": aggregateHelmReleases(rows, truncated), "state": resourceListState(truncated), "truncated": truncated, "complete": !truncated, "limit": resourceListCap, "source": helmSecretType})
+	visible := rows[:0]
+	for _, row := range rows {
+		if p.CanIn(PermWorkloadRead, cl.ID, row.Namespace) || p.CanIn(PermConfigRead, cl.ID, row.Namespace) {
+			visible = append(visible, row)
+		}
+	}
+	httpx.OK(c, gin.H{"cluster_id": cl.ID, "items": aggregateHelmReleases(visible, truncated), "state": resourceListState(truncated), "truncated": truncated, "complete": !truncated, "limit": resourceListCap, "source": helmSecretType})
 }
 
 func (m *Module) helmReleaseHistory(c *gin.Context) {
@@ -338,7 +387,13 @@ func (m *Module) helmReleaseHistory(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rows, truncated, err := readHelmRevisionsFor(c.Request.Context(), kc, c.Param("namespace"), c.Param("name"))
+	p := rbac.PrincipalFrom(c)
+	ns := c.Param("namespace")
+	if !p.CanIn(PermWorkloadRead, cl.ID, ns) && !p.CanIn(PermConfigRead, cl.ID, ns) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
+		return
+	}
+	rows, truncated, err := readHelmRevisionsFor(c.Request.Context(), kc, ns, c.Param("name"))
 	if err != nil {
 		httpx.Fail(c, err)
 		return

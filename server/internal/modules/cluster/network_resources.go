@@ -17,6 +17,7 @@ import (
 	networkclient "k8s.io/client-go/kubernetes/typed/networking/v1"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
 // Service and Ingress mutations use the same cluster.change gateway, env scope
@@ -67,7 +68,7 @@ func ingressClass(in networkingv1.Ingress) string {
 }
 
 func (m *Module) listIngresses(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
@@ -78,7 +79,9 @@ func (m *Module) listIngresses(c *gin.Context) {
 	}
 	items := make([]IngressRow, 0, len(list.Items))
 	for _, in := range list.Items {
-		items = append(items, ingressRow(in))
+		if rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, in.Namespace) {
+			items = append(items, ingressRow(in))
+		}
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Namespace == items[j].Namespace {
@@ -90,8 +93,12 @@ func (m *Module) listIngresses(c *gin.Context) {
 }
 
 func (m *Module) getIngress(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	if !rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, c.Param("ns")) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
 		return
 	}
 	in, err := kc.cs.NetworkingV1().Ingresses(c.Param("ns")).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
@@ -103,8 +110,12 @@ func (m *Module) getIngress(c *gin.Context) {
 }
 
 func (m *Module) getService(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	if !rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, c.Param("ns")) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
 		return
 	}
 	svc, err := kc.cs.CoreV1().Services(c.Param("ns")).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})

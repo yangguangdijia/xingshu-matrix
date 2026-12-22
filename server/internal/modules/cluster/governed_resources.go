@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
 var governedRBACResources = map[string]schema.GroupVersionResource{
@@ -411,6 +412,50 @@ func rbacList(ctx context.Context, kc *kubeClients, namespace string) (map[strin
 	return out, nil
 }
 
+func rbacListScoped(ctx context.Context, kc *kubeClients, namespaces []string) (map[string]ClusterCapability, error) {
+	ctx, cancel := context.WithTimeout(ctx, capabilityListTimeout)
+	defer cancel()
+	out := make(map[string]ClusterCapability, 3)
+	for _, key := range []string{"serviceaccounts", "roles", "rolebindings"} {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		combined := ClusterCapability{Available: true, State: "available", Items: []CapabilityItem{}}
+		for i, ns := range namespaces {
+			if i >= capabilityMaxItems {
+				combined.Available, combined.State, combined.Truncated = false, "partial", true
+				break
+			}
+			part := capabilityResource(ctx, kc, governedRBACResources[key], ns)
+			if !part.Available && part.State != "partial" && part.State != "missing" {
+				return nil, kubeErrFromCapability(part)
+			}
+			if part.State == "missing" {
+				combined = part
+				break
+			}
+			for _, item := range part.Items {
+				if item.Namespace != ns {
+					continue
+				}
+				if len(combined.Items) == capabilityMaxItems {
+					combined.Available, combined.State, combined.Truncated = false, "partial", true
+					break
+				}
+				combined.Items = append(combined.Items, item)
+			}
+			if part.Truncated {
+				combined.Available, combined.State, combined.Truncated = false, "partial", true
+			}
+			if combined.Truncated {
+				break
+			}
+		}
+		out[key] = combined
+	}
+	return out, nil
+}
+
 func kubeErrFromCapability(cap ClusterCapability) error {
 	switch cap.State {
 	case "forbidden":
@@ -423,26 +468,63 @@ func kubeErrFromCapability(cap ClusterCapability) error {
 }
 
 func (m *Module) listRBAC(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
-	items, err := rbacList(c.Request.Context(), kc, c.Query("namespace"))
+	p := rbac.PrincipalFrom(c)
+	ns := c.Query("namespace")
+	if ns != "" && !p.CanIn(PermWorkloadRead, cl.ID, ns) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
+		return
+	}
+	namespaces := readableNamespaces(p, cl.ID, PermWorkloadRead)
+	var items map[string]ClusterCapability
+	var err error
+	if namespaces == nil {
+		items, err = rbacList(c.Request.Context(), kc, ns)
+	} else {
+		if ns != "" {
+			namespaces = []string{ns}
+		}
+		items, err = rbacListScoped(c.Request.Context(), kc, namespaces)
+	}
 	if err != nil {
 		httpx.Fail(c, err)
 		return
+	}
+	for key, cap := range items {
+		if key == "clusterroles" || key == "clusterrolebindings" {
+			if !p.CanClusterWideIn(PermWorkloadRead, cl.ID) {
+				delete(items, key)
+			}
+			continue
+		}
+		visible := cap.Items[:0]
+		for _, item := range cap.Items {
+			if p.CanIn(PermWorkloadRead, cl.ID, item.Namespace) {
+				visible = append(visible, item)
+			}
+		}
+		cap.Items = visible
+		items[key] = cap
 	}
 	httpx.OK(c, gin.H{"resources": items})
 }
 
 func (m *Module) getRBACYAML(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
 		return
 	}
 	pl := changePayload{Kind: c.Param("kind"), Namespace: c.Param("ns"), Name: c.Param("name")}
 	if err := validateRBACIdentity(&pl); err != nil {
 		httpx.Fail(c, err)
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if pl.Namespace == "" && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) || pl.Namespace != "" && !p.CanIn(PermWorkloadRead, cl.ID, pl.Namespace) {
+		httpx.Fail(c, httpx.Forbidden("resource scope permission is required"))
 		return
 	}
 	resource := governedRBACResources[pl.Kind]
@@ -553,8 +635,13 @@ func backupResource(ctx context.Context, kc *kubeClients, key, namespace string)
 }
 
 func (m *Module) listBackups(c *gin.Context) {
-	_, kc, ok := m.withKube(c)
+	cl, kc, ok := m.withKube(c)
 	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if !p.CanClusterWideIn(PermWorkloadRead, cl.ID) && !p.CanClusterWideIn(PermStorageRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
 		return
 	}
 	ctx, namespace := c.Request.Context(), c.Query("namespace")

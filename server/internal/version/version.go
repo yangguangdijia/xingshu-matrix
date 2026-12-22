@@ -8,7 +8,7 @@ package version
 import "runtime"
 
 var (
-	Version   = "v1.34.1"
+	Version   = "v1.34.2"
 	Commit    = "unknown"
 	BuildTime = "unknown"
 )

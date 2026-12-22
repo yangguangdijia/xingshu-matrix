@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -100,9 +101,65 @@ func (m *Module) listNetworkEndpoints(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result := readNetworkEndpoints(c.Request.Context(), kc, namespace, service)
+	p := rbac.PrincipalFrom(c)
+	if namespace != "" && !p.CanIn(PermWorkloadRead, cl.ID, namespace) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
+		return
+	}
+	namespaces := readableNamespaces(p, cl.ID, PermWorkloadRead)
+	var result networkEndpointResult
+	if namespace != "" || namespaces == nil {
+		result = readNetworkEndpoints(c.Request.Context(), kc, namespace, service)
+	} else {
+		result = readNetworkEndpointNamespaces(c.Request.Context(), kc, namespaces, service)
+	}
 	result.ClusterID = cl.ID
+	visible := result.Items[:0]
+	for _, item := range result.Items {
+		if rbac.PrincipalFrom(c).CanIn(PermWorkloadRead, cl.ID, item.Namespace) {
+			visible = append(visible, item)
+		}
+	}
+	result.Items = visible
 	httpx.OK(c, result)
+}
+
+func readNetworkEndpointNamespaces(ctx context.Context, kc *kubeClients, namespaces []string, service string) networkEndpointResult {
+	if kc == nil || kc.cs == nil {
+		return networkEndpointResult{networkReadStatus: networkReadStatus{State: "unavailable", Error: "cluster client unavailable"}, Items: []networkEndpointSlice{}}
+	}
+	ctx, cancel := context.WithTimeout(ctx, networkReadTimeout)
+	defer cancel()
+	out := networkEndpointResult{networkReadStatus: networkReadStatus{Available: true, State: "available"}, Items: []networkEndpointSlice{}}
+	remaining := networkEndpointLimit
+	for i, ns := range namespaces {
+		if i >= networkReadLimit {
+			out.Truncated = true
+			return out
+		}
+		part := readNetworkEndpoints(ctx, kc, ns, service)
+		if !part.Available {
+			return part
+		}
+		out.Truncated = out.Truncated || part.Truncated
+		for _, item := range part.Items {
+			if len(out.Items) == networkReadLimit {
+				out.Truncated = true
+				return out
+			}
+			if len(item.Endpoints) > remaining {
+				item.Endpoints = item.Endpoints[:remaining]
+				out.Truncated = true
+			}
+			remaining -= len(item.Endpoints)
+			out.Items = append(out.Items, item)
+			if remaining == 0 {
+				out.Truncated = true
+				return out
+			}
+		}
+	}
+	return out
 }
 
 func readNetworkEndpoints(ctx context.Context, kc *kubeClients, namespace, service string) networkEndpointResult {

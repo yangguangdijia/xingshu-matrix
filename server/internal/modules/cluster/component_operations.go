@@ -157,7 +157,13 @@ func (m *Module) RegisterComponentRoutes(g *gin.RouterGroup) {
 }
 
 func (m *Module) listComponentCatalog(c *gin.Context) {
-	if _, _, ok := m.componentAccess(c, false); !ok {
+	cl, ok := m.clusterFor(c)
+	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if !p.CanClusterIn(PermWorkloadRead, cl.ID) && !p.CanClusterIn(PermConfigRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("component read permission is required"))
 		return
 	}
 	httpx.OK(c, gin.H{"items": sortedComponentCatalog()})
@@ -231,6 +237,10 @@ func (m *Module) componentScopeAccess(c *gin.Context, write bool) (*Cluster, boo
 	p := rbac.PrincipalFrom(c)
 	if p == nil || strings.TrimSpace(cl.Env) == "" || !p.CanEnv(cl.Env) {
 		httpx.Fail(c, httpx.Forbidden("cluster environment access is required"))
+		return nil, false
+	}
+	if p.Restricted() && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) && !p.CanClusterWideIn(PermConfigRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide component read permission is required"))
 		return nil, false
 	}
 	if write && !componentPrincipalCanInstall(p) {

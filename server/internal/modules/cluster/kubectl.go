@@ -283,12 +283,26 @@ func (m *Module) kubectlExec(c *gin.Context) {
 		httpx.OK(c, kubectlResponse{Output: "error: 当前账号没有执行该命令的权限（需要 " + need + "）", ExitCode: 1, Namespace: a.ns})
 		return
 	}
+	if !kubectlScopeAllowed(p, cl.ID, need, a) {
+		httpx.Fail(c, httpx.Forbidden("kubectl target is outside the permitted scope"))
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), kubectlTimeout)
 	defer cancel()
 	kc, err := m.kube(ctx, cl)
 	if err != nil {
 		httpx.OK(c, kubectlResponse{Output: "error: 无法连接集群：" + err.Error(), ExitCode: 1, Namespace: a.ns})
 		return
+	}
+	if p.Restricted() && !p.CanClusterWideIn(need, cl.ID) && (a.verb == "get" || a.verb == "describe") {
+		for _, typ := range strings.Split(a.pos[0], ",") {
+			typ, _, _ = strings.Cut(typ, "/")
+			gvr, namespaced, err := resolveResource(kc, typ)
+			if err != nil || !namespaced || !kubectlAllowedResource(gvr) {
+				httpx.Fail(c, httpx.Forbidden("namespaced resource required"))
+				return
+			}
+		}
 	}
 	switch a.verb {
 	case "scale", "delete", "cordon", "uncordon":
@@ -314,6 +328,51 @@ func (m *Module) kubectlExec(c *gin.Context) {
 		resp.Truncated = true
 	}
 	httpx.OK(c, resp)
+}
+
+func kubectlAllowedResource(gvr schema.GroupVersionResource) bool {
+	switch gvr.Group {
+	case "":
+		return gvr.Resource == "pods" || gvr.Resource == "services" || gvr.Resource == "events"
+	case "apps":
+		return gvr.Resource == "deployments" || gvr.Resource == "statefulsets" || gvr.Resource == "daemonsets" || gvr.Resource == "replicasets"
+	case "batch":
+		return gvr.Resource == "jobs" || gvr.Resource == "cronjobs"
+	}
+	return false
+}
+
+func kubectlScopeAllowed(p *rbac.Principal, clusterID int64, perm string, a *kubectlArgs) bool {
+	if p == nil || a == nil || !p.Can(perm) {
+		return false
+	}
+	if p.CanClusterWideIn(perm, clusterID) {
+		return true
+	}
+	if !p.Restricted() || a.allNS || !p.CanIn(perm, clusterID, a.ns) {
+		return false
+	}
+	switch a.verb {
+	case "logs", "log", "exec", "scale", "delete", "rollout":
+		return true
+	case "top":
+		return len(a.pos) > 0 && (a.pos[0] == "pod" || a.pos[0] == "pods" || a.pos[0] == "po")
+	case "get", "describe":
+		if len(a.pos) == 0 {
+			return false
+		}
+		for _, resource := range strings.Split(a.pos[0], ",") {
+			resource, _, _ = strings.Cut(resource, "/")
+			switch resource {
+			case "pod", "pods", "po", "deployment", "deployments", "deploy", "statefulset", "statefulsets", "sts", "daemonset", "daemonsets", "ds", "replicaset", "replicasets", "rs", "job", "jobs", "cronjob", "cronjobs", "cj", "service", "services", "svc", "event", "events", "ev":
+			default:
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func friendlyKubeErr(err error) string {

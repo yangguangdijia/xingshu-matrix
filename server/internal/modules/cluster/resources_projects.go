@@ -10,6 +10,7 @@ import (
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/duration"
@@ -87,11 +88,27 @@ func (m *Module) listProjects(c *gin.Context) {
 	if !ok {
 		return
 	}
-	items, sources, err := readProjectRows(c.Request.Context(), kc, c.Query("label_selector"), time.Now())
+	var items []projectRow
+	var sources map[string]projectResourceRead
+	var err error
+	namespaces := readableNamespaces(rbac.PrincipalFrom(c), cl.ID, PermNSRead)
+	if namespaces == nil {
+		items, sources, err = readProjectRows(c.Request.Context(), kc, c.Query("label_selector"), time.Now())
+	} else {
+		items, sources, err = readScopedProjectRows(c.Request.Context(), kc, c.Query("label_selector"), time.Now(), namespaces)
+	}
 	if err != nil {
 		httpx.Fail(c, resourceAPIError(err))
 		return
 	}
+	p := rbac.PrincipalFrom(c)
+	visible := items[:0]
+	for _, item := range items {
+		if p.CanIn(PermNSRead, cl.ID, item.Name) {
+			visible = append(visible, item)
+		}
+	}
+	items = visible
 	truncated, complete := false, true
 	for _, source := range sources {
 		truncated = truncated || source.Truncated
@@ -102,6 +119,89 @@ func (m *Module) listProjects(c *gin.Context) {
 		state = "partial"
 	}
 	httpx.OK(c, gin.H{"cluster_id": cl.ID, "items": items, "total": len(items), "sources": sources, "state": state, "complete": complete, "truncated": truncated, "limit": resourceListCap})
+}
+
+func readScopedProjectRows(ctx context.Context, kc *kubeClients, selector string, now time.Time, namespaces []string) ([]projectRow, map[string]projectResourceRead, error) {
+	if kc == nil || kc.cs == nil {
+		return nil, nil, resourceUnavailable()
+	}
+	selected, err := labels.Parse(selector)
+	if err != nil {
+		return nil, nil, httpx.BadRequest("invalid namespace label_selector")
+	}
+	ctx, cancel := context.WithTimeout(ctx, resourceReadTimeout)
+	defer cancel()
+	items := []projectRow{}
+	sources := map[string]projectResourceRead{"namespaces": projectReadStatus(false, nil), "resource_quotas": projectReadStatus(false, nil), "limit_ranges": projectReadStatus(false, nil)}
+	for i, name := range namespaces {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if i >= resourceListCap {
+			sources["namespaces"] = projectReadStatus(true, nil)
+			break
+		}
+		ns, err := kc.cs.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+		if contextErr := ctx.Err(); contextErr != nil {
+			return nil, nil, contextErr
+		}
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if ns == nil || ns.Name != name {
+			return nil, nil, resourceUnavailable()
+		}
+		if !selected.Matches(labels.Set(ns.Labels)) {
+			continue
+		}
+		quotas, qt, qe := readProjectQuotas(ctx, kc, name)
+		limits, lt, le := readProjectLimits(ctx, kc, name)
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		qr, lr := projectReadStatus(qt, qe), projectReadStatus(lt, le)
+		mergeStatus := func(key string, status projectResourceRead) {
+			old := sources[key]
+			if !status.Complete {
+				if old.Complete || (old.Error == "" && status.Error != "") {
+					status.Truncated = status.Truncated || old.Truncated
+					sources[key] = status
+				} else if status.Truncated {
+					old.Truncated = true
+					sources[key] = old
+				}
+			}
+		}
+		mergeStatus("resource_quotas", qr)
+		mergeStatus("limit_ranges", lr)
+		row := projectRow{Name: ns.Name, Phase: ns.Status.Phase, Labels: ns.Labels, CreatedAt: ns.CreationTimestamp.Time, UID: string(ns.UID), ResourceVersion: ns.ResourceVersion, ResourceQuotas: []projectQuotaRow{}, LimitRanges: []projectLimitRow{}, QuotaRead: qr, LimitRead: lr, Truncated: qt || lt}
+		if row.Labels == nil {
+			row.Labels = map[string]string{}
+		}
+		if !ns.CreationTimestamp.IsZero() {
+			row.Age = duration.HumanDuration(now.Sub(ns.CreationTimestamp.Time))
+		}
+		for _, quota := range quotas {
+			if quota.Namespace == name {
+				row.ResourceQuotas = append(row.ResourceQuotas, projectQuotaView(&quota))
+			}
+		}
+		for _, limit := range limits {
+			if limit.Namespace == name {
+				row.LimitRanges = append(row.LimitRanges, projectLimitView(&limit))
+			}
+		}
+		sort.Slice(row.ResourceQuotas, func(i, j int) bool { return row.ResourceQuotas[i].Name < row.ResourceQuotas[j].Name })
+		sort.Slice(row.LimitRanges, func(i, j int) bool { return row.LimitRanges[i].Name < row.LimitRanges[j].Name })
+		items = append(items, row)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	return items, sources, nil
 }
 
 func readProjectRows(ctx context.Context, kc *kubeClients, selector string, now time.Time) ([]projectRow, map[string]projectResourceRead, error) {
@@ -219,6 +319,10 @@ func (m *Module) listProjectResource(c *gin.Context, limits bool) {
 	}
 	cl, kc, ok := m.resourceKube(c)
 	if !ok {
+		return
+	}
+	if !rbac.PrincipalFrom(c).CanIn(PermNSRead, cl.ID, namespace) {
+		httpx.Fail(c, httpx.Forbidden("namespace read permission is required"))
 		return
 	}
 	if kc.cs == nil {

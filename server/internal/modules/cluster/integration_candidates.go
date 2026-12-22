@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -119,7 +120,13 @@ func (m *Module) integrationCandidates(c *gin.Context) {
 	if !ok {
 		return
 	}
-	httpx.OK(c, readIntegrationCandidates(c.Request.Context(), kc, cl.ID, c.Query("namespace"), wanted))
+	p := rbac.PrincipalFrom(c)
+	namespace := c.Query("namespace")
+	if p.Restricted() && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) && (namespace == "" || !p.CanIn(PermWorkloadRead, cl.ID, namespace)) {
+		httpx.Fail(c, httpx.Forbidden("an authorized namespace is required"))
+		return
+	}
+	httpx.OK(c, readIntegrationCandidates(c.Request.Context(), kc, cl.ID, namespace, wanted))
 }
 
 func readIntegrationCandidates(ctx context.Context, kc *kubeClients, clusterID int64, namespace string, wanted []string) integrationCandidateResult {

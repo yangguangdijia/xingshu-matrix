@@ -146,6 +146,10 @@ func (m *Module) projectQuotaWrite(action string) gin.HandlerFunc {
 		mutation.ClusterID, mutation.Cluster = cl.ID, cl.Name
 		audit.SetAction(c, action)
 		if action == "project_create" {
+			if p.Restricted() && !p.CanClusterWideIn(PermNSWrite, cl.ID) {
+				httpx.Fail(c, httpx.Forbidden("cluster-wide namespace write permission is required"))
+				return
+			}
 			audit.SetResource(c, "namespace", input.Name)
 			audit.SetDetail(c, gin.H{"name": input.Name})
 			if err := preflightProjectNamespace(c.Request.Context(), kc, input); err != nil {
@@ -253,6 +257,10 @@ func (m *Module) runProjectQuotaMutation(ctx context.Context, p *rbac.Principal,
 	if err := validateProjectQuotaMutation(mutation); err != nil {
 		return nil, nil, err
 	}
+	_, namespace := projectMutationIdentity(mutation)
+	if !p.CanIn(PermNSWrite, cl.ID, namespace) {
+		return nil, nil, httpx.Forbidden("namespace write permission is required for this project")
+	}
 	// Admission and Kubernetes RBAC must accept exactly this configuration before
 	// it can become a ticket. Dry-run failure never falls back to a real write.
 	if _, err := executeProjectQuotaMutation(ctx, kc, mutation, true); err != nil {
@@ -305,13 +313,16 @@ func (m *Module) onProjectQuotaApproved(ctx context.Context, ticket *approval.Ti
 	if cl.Env != ticket.Env || cl.Name != mutation.Cluster || strings.TrimSpace(cl.Env) == "" {
 		return nil, httpx.Conflict("cluster identity or approval environment changed")
 	}
-	_, permissions, scope, err := m.d.RBAC.UserAccess(ctx, ticket.ApplicantID)
+	p, err := m.d.RBAC.FreshUserPrincipal(ctx, ticket.ApplicantID, ticket.ApplicantName)
 	if err != nil {
 		return nil, resourceUnavailable()
 	}
-	p := &rbac.Principal{UserID: ticket.ApplicantID, Username: ticket.ApplicantName, Permissions: permissions, EnvScope: scope}
-	if !p.Can(PermNSWrite) || !p.CanEnv(cl.Env) {
-		return nil, httpx.Forbidden("applicant permissions or environment access revoked")
+	_, namespace := projectMutationIdentity(mutation)
+	if err := resourceClusterAccess(p, cl); err != nil {
+		return nil, err
+	}
+	if !p.CanIn(PermNSWrite, cl.ID, namespace) {
+		return nil, httpx.Forbidden("applicant project permission revoked")
 	}
 	kc, err := m.kube(ctx, cl)
 	if err != nil {

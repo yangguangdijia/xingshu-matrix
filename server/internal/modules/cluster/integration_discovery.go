@@ -12,6 +12,7 @@ import (
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/app"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/audit"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
 const (
@@ -253,6 +254,11 @@ func (m *Module) integrationDiscovery(c *gin.Context) {
 	if !ok {
 		return
 	}
+	p := rbac.PrincipalFrom(c)
+	if p.Restricted() && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
+		return
+	}
 	record, err := m.loadIntegrationDiscovery(c.Request.Context(), cl.ID)
 	if err != nil {
 		httpx.Fail(c, httpx.Internal(err))
@@ -264,6 +270,11 @@ func (m *Module) integrationDiscovery(c *gin.Context) {
 func (m *Module) integrationDiscoveryStatus(c *gin.Context) {
 	cl, ok := m.clusterFor(c)
 	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if p.Restricted() && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
 		return
 	}
 	record, err := m.loadIntegrationDiscovery(c.Request.Context(), cl.ID)
@@ -282,6 +293,11 @@ func (m *Module) integrationDiscoveryStatus(c *gin.Context) {
 func (m *Module) integrationBindingSuggestions(c *gin.Context) {
 	cl, ok := m.clusterFor(c)
 	if !ok {
+		return
+	}
+	p := rbac.PrincipalFrom(c)
+	if p.Restricted() && !p.CanClusterWideIn(PermWorkloadRead, cl.ID) {
+		httpx.Fail(c, httpx.Forbidden("cluster-wide read permission is required"))
 		return
 	}
 	record, err := m.loadIntegrationDiscovery(c.Request.Context(), cl.ID)
