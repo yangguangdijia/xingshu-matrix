@@ -78,7 +78,8 @@ func (r *PgRepo) Finish(ctx context.Context, id int64, status string, result jso
 	if len(result) > 0 {
 		res = string(result)
 	}
-	_, err := r.DB.Exec(ctx, `UPDATE approval_tickets SET status=$2, result=$3::jsonb, error=$4, executed_at=now(), updated_at=now()
+	_, err := r.DB.Exec(ctx, `UPDATE approval_tickets SET status=$2, result=$3::jsonb, error=$4,
+		executed_at=CASE WHEN $2='approved' THEN executed_at ELSE now() END, updated_at=now()
 		WHERE id=$1`, id, status, res, errMsg)
 	return err
 }

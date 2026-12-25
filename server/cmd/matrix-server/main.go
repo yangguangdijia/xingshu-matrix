@@ -247,7 +247,7 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger, pool *pgxp
 	deps := &app.Deps{
 		DB: pool, Cfg: cfg, Crypto: cipher, Audit: recorder, Approval: approvalSvc,
 		AITools: tools, AI: aiSvc, Logger: log, RBAC: rbacSvc, Settings: settingsSvc,
-		Metrics: m.Registry, Redis: rdb,
+		Metrics: m.Registry, Redis: rdb, Jobs: jobStore,
 	}
 	engine := server.New(deps, server.Core{
 		Auth: authSvc, Limiter: auth.NewRateLimiter(cfg.Auth.LoginRatePerMinute), RBAC: rbacSvc,
