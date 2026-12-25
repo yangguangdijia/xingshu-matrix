@@ -32,6 +32,7 @@ import (
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/audit"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/config"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/crypto"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/jobs"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/settings"
 )
@@ -50,6 +51,8 @@ type Deps struct {
 	// Approval gates production changes: call Approval.Gate before a write on
 	// an environment and register a ticket type whose handler performs it.
 	Approval *approval.Service
+	// Jobs is optional. Modules opt in to registering their own handlers.
+	Jobs *jobs.PgStore
 	// AITools is the AI tool-calling registry; register read tools freely and
 	// mark state-changing tools RequiresConfirmation.
 	AITools *ai.ToolRegistry
