@@ -93,7 +93,7 @@ func (m *Module) networkProbe(c *gin.Context) {
 	}
 	u := kc.cs.CoreV1().RESTClient().Post().Resource("pods").Name(pod.Name).Namespace(pod.Namespace).SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{Container: in.Container, Command: command, Stdout: true, Stderr: true}, scheme.ParameterCodec).URL()
-	executor, err := remotecommand.NewSPDYExecutor(streamConfig(kc.rest), http.MethodPost, u)
+	executor, err := clusterSPDYExecutor(streamConfig(kc.rest), http.MethodPost, u)
 	if err != nil {
 		httpx.Fail(c, httpx.Conflict("cluster exec transport is unavailable"))
 		return

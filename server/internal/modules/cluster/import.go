@@ -174,26 +174,25 @@ func displayAPIServer(raw string) (string, error) {
 }
 
 func safeAPIServer(raw string) (string, error) {
-	display, err := displayAPIServer(raw)
+	u, err := clusterServerURL(raw)
 	if err != nil {
 		return "", err
 	}
-	parsed, _ := url.Parse(strings.TrimSpace(raw))
-	if parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
-		return "", errors.New("cluster has an invalid API server address")
-	}
-	return display, nil
+	return u.String(), nil
 }
 
 func validateKubeconfigFiles(cluster *clientcmdapi.Cluster, auth *clientcmdapi.AuthInfo) error {
+	if cluster != nil && cluster.ProxyURL != "" {
+		return errKubeconfigProxy
+	}
 	if cluster != nil && cluster.CertificateAuthority != "" {
 		return errors.New("certificate-authority file paths are not supported; embed the certificate data")
 	}
 	if auth == nil {
 		return nil
 	}
-	if auth.Exec != nil {
-		return errors.New("exec credential plugins are not supported for server-side cluster imports")
+	if auth.Exec != nil || auth.AuthProvider != nil {
+		return errors.New("credential plugins are not supported for server-side cluster connections")
 	}
 	if auth.ClientCertificate != "" || auth.ClientKey != "" || auth.TokenFile != "" {
 		return errors.New("credential file paths are not supported; embed credential data")
@@ -207,7 +206,7 @@ func kubeconfigForContext(raw, contextName string) (string, string, error) {
 	}
 	cfg, err := clientcmd.Load([]byte(raw))
 	if err != nil {
-		return "", "", err
+		return "", "", errors.New("invalid kubeconfig")
 	}
 	if contextName == "" {
 		contextName = cfg.CurrentContext
@@ -357,15 +356,13 @@ func (m *Module) importKubeconfigContexts(c *gin.Context) {
 			httpx.Fail(c, httpx.Forbidden("no access to environment "+item.Env))
 			return
 		}
-		raw, server, err := kubeconfigForContext(in.Kubeconfig, item.Context)
-		if err != nil {
-			httpx.Fail(c, httpx.BadRequest("selected context is not importable"))
+		input := clusterInput{Name: item.Name, Env: item.Env, Description: item.Description,
+			Kubeconfig: in.Kubeconfig, Context: item.Context}
+		if err := m.prepareDirectKubeconfig(c.Request.Context(), &input, "import_request", item.Name, &principal.UserID); err != nil {
+			httpx.Fail(c, err)
 			return
 		}
-		items = append(items, registryImportEntry{Input: clusterInput{
-			Name: item.Name, Env: item.Env, Description: item.Description,
-			APIServer: server, Kubeconfig: raw, Context: item.Context,
-		}})
+		items = append(items, registryImportEntry{Input: input})
 	}
 
 	ctx := c.Request.Context()

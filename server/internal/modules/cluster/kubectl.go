@@ -1112,7 +1112,7 @@ func kubectlPodExec(ctx context.Context, kc *kubeClients, a *kubectlArgs) (strin
 	pod := strings.TrimPrefix(strings.TrimPrefix(a.pos[0], "pod/"), "pods/")
 	req := kc.cs.CoreV1().RESTClient().Post().Resource("pods").Namespace(a.ns).Name(pod).SubResource("exec").
 		VersionedParams(&corev1.PodExecOptions{Container: a.container, Command: a.execArgs, Stdout: true, Stderr: true}, scheme.ParameterCodec)
-	ex, err := remotecommand.NewSPDYExecutor(streamConfig(kc.rest), http.MethodPost, req.URL())
+	ex, err := clusterSPDYExecutor(streamConfig(kc.rest), http.MethodPost, req.URL())
 	if err != nil {
 		return "", err
 	}
