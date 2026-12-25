@@ -4,6 +4,7 @@ package auditinvestigation
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -65,6 +66,7 @@ type Relation struct {
 type Dataset struct {
 	scopes   map[Domain]investigation.Scope
 	keys     map[Ref]investigation.EvidenceKey
+	refs     map[investigation.EvidenceKey]Ref
 	evidence []investigation.Evidence
 }
 
@@ -121,7 +123,7 @@ func Prepare(mappings []Mapping, batches []SourceBatch) (*Dataset, IntakeStats, 
 	if err != nil {
 		return nil, IntakeStats{}, err
 	}
-	result := &Dataset{scopes: scopes, keys: make(map[Ref]investigation.EvidenceKey)}
+	result := &Dataset{scopes: scopes, keys: make(map[Ref]investigation.EvidenceKey), refs: make(map[investigation.EvidenceKey]Ref)}
 	stats := IntakeStats{Sources: make(map[Domain]auditmetadata.Counts)}
 	rows := make(map[Domain][]auditmetadata.Input)
 	for _, batch := range batches {
@@ -158,6 +160,7 @@ func Prepare(mappings []Mapping, batches []SourceBatch) (*Dataset, IntakeStats, 
 				signal = investigation.SignalNeedsReview
 			}
 			result.keys[ref] = key
+			result.refs[key] = ref
 			result.evidence = append(result.evidence, investigation.Evidence{
 				Key: key, Classified: true, ObservedAt: record.StageAt, Signal: signal,
 			})
@@ -173,8 +176,56 @@ func (d *Dataset) Project(ctx context.Context, reader investigation.Reader, auth
 	if d == nil {
 		return investigation.Project(ctx, reader, authorize, nil, nil, request)
 	}
+	translated := d.translate(reader, relations, nil)
+	return investigation.Project(ctx, reader, authorize, d.evidence, translated, request)
+}
+
+// Origin carries exact stage records and the verified claims underlying each
+// rendered edge. Unlike the public page it is for trusted internal use only.
+type Origin struct {
+	Records   []Ref        `json:"-"`
+	Relations [][]Relation `json:"-"`
+}
+
+// ProjectWithOrigins returns only provenance for the same authorized page.
+func (d *Dataset) ProjectWithOrigins(ctx context.Context, reader investigation.Reader, authorize investigation.ReadAuthorizer, relations []Relation, request investigation.PageRequest) (investigation.Page, []Origin, error) {
+	if d == nil {
+		page, err := d.Project(ctx, reader, authorize, relations, request)
+		return page, nil, err
+	}
+	var sourceRows []int
+	translated := d.translate(reader, relations, &sourceRows)
+	page, origins, err := investigation.ProjectWithOrigins(ctx, reader, authorize, d.evidence, translated, request)
+	if err != nil {
+		return page, nil, err
+	}
+	out := make([]Origin, 0, len(origins))
+	for _, origin := range origins {
+		var item Origin
+		for _, key := range origin.Evidence {
+			ref, ok := d.refs[key]
+			if !ok {
+				return investigation.Page{}, nil, errors.New("missing projected audit origin")
+			}
+			item.Records = append(item.Records, ref)
+		}
+		for _, rows := range origin.RelationRows {
+			var claims []Relation
+			for _, row := range rows {
+				claim := relations[sourceRows[row]]
+				claim.Basis = slices.Clone(claim.Basis)
+				claims = append(claims, claim)
+			}
+			item.Relations = append(item.Relations, claims)
+		}
+		out = append(out, item)
+	}
+	return page, out, nil
+}
+
+func (d *Dataset) translate(reader investigation.Reader, relations []Relation, sourceRows *[]int) []investigation.Relation {
 	var translated []investigation.Relation
-	for _, relation := range relations {
+	for row, relation := range relations {
 		if !relation.Verified || len(relation.Basis) == 0 || relation.Owner.Origin.Tenant != reader.Tenant {
 			continue
 		}
@@ -199,6 +250,9 @@ func (d *Dataset) Project(ctx context.Context, reader investigation.Reader, auth
 			Scope: owner, Classified: true, From: from, To: to, Basis: basis,
 			RuleVersion: relation.RuleVersion, Reason: relation.Reason,
 		})
+		if sourceRows != nil {
+			*sourceRows = append(*sourceRows, row)
+		}
 	}
-	return investigation.Project(ctx, reader, authorize, d.evidence, translated, request)
+	return translated
 }
