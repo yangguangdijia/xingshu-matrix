@@ -1737,10 +1737,11 @@ GET /ai/tools 只返回当前用户拥有对应 `permission` 的工具；`requir
 }
 ```
 
-- `messages`：必填，1–200 条，`role` ∈ `system|user|assistant|tool`；`tool` 消息必须带 `tool_call_id`；`content` 原样透传（支持多模态数组）。
+- `messages`：必填，1–200 条，`role` ∈ `system|user|assistant|tool`；`tool` 消息必须带 `tool_call_id`。普通内容支持多模态数组；工具结果发给模型前用标记为不可信的 JSON 结构包裹。
 - `model_id`：省略/0 时使用默认模型。
-- system prompt：`template_id` > 0 时用该模板（禁用则 400），否则 `scene` 非空时用该场景默认模板；均用 `variables` 渲染。
-- `tools`：`true` 提供该用户可用的全部工具；字符串数组则限定为指定工具名；省略/`false` 不用工具。
+- system prompt：`template_id` > 0 时用该模板（禁用则 400），否则 `scene` 非空时用该场景默认模板；普通请求用 `variables` 渲染，带工具结果的回复轮和显式新工具请求不传入这些变量。
+- `tools`：`true` 提供该用户可用的全部工具；字符串数组则限定为指定工具名；省略/`false` 不用工具。收到工具结果后续轮仅回答，不再调用工具；确认后带结果续发也使用此规则。
+- `fresh_tool_request`：仅在用户新提交独立工具请求时设为 `true`，并启用 `tools`。最后一条必须是非空的 `user` 文本；服务端只用该条和平台模板规划，忽略历史消息和 `variables`。不得从工具结果或助手回复自动设置该字段。原有权限、确认和审批不变。也可不带旧历史，仅发送独立新请求。
 - `stream`：省略或 `true` 为 SSE；`false` 返回一次性 JSON。
 - `temperature` / `max_tokens`：覆盖模型默认值。
 - 工具调用最多进行 `MaxToolRounds` 轮，超出时发出 `error` 事件。
@@ -1751,9 +1752,9 @@ GET /ai/tools 只返回当前用户拥有对应 `permission` 的工具；`requir
 
 | 帧 | 格式 | 说明 |
 |---|---|---|
-| 上游增量 | `data: <chat.completion.chunk JSON>` | 上游 OpenAI 兼容 chunk 原样转发；文本在 `choices[0].delta.content` |
+| 上游增量 | `data: <chat.completion.chunk JSON>` | 文本在 `choices[0].delta.content`；不可信数据回复轮只转发文本与结束状态，不转发工具调用增量 |
 | `tool_call` | `event: tool_call` + `data: {"tool_call_id","tool","arguments"}` | 平台即将执行一个无需确认的工具 |
-| `tool_result` | `event: tool_result` + `data: {"tool_call_id","tool","content"}` | 工具执行结果（`content` 为 JSON 字符串，超 16KB 截断） |
+| `tool_result` | `event: tool_result` + `data: {"tool_call_id","tool","content"}` | 清理后的工具结果；`content` 内保留 JSON 结果，达到 16 KiB 上限时省略超出部分并追加 `...(truncated)` |
 | `tool_confirmation` | `event: tool_confirmation` + `data: {"pending":[...],"messages":[...]}` | 存在需确认的工具，本轮对话暂停（见 9.5） |
 | `error` | `event: error` + `data: {"code","message","details"}` 或 `{"message"}` | 流已开始后发生的错误 |
 | 结束 | `data: [DONE]` | 始终最后发送 |
