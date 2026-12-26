@@ -60,7 +60,8 @@ type InspectionDelegation struct {
 // policies, including alert:read, identity and token ceilings, tenant, cluster,
 // namespace, and access to all selected evidence fields and references. No
 // method may authorize using the worker's privileges. AuthorizeExecution must
-// re-resolve the delegated subject for the exact scope on each call.
+// re-resolve the delegated subject for the exact scope on each call. Return
+// ErrInspectionDenied for a definitive refusal, not for an unavailable policy.
 type InspectionAuthorization interface {
 	AuthorizeSchedule(context.Context, *rbac.Principal, InspectionScope) (InspectionGrant, InspectionDelegation, error)
 	AuthorizeExecution(context.Context, InspectionDelegation, InspectionScope) (InspectionGrant, error)
@@ -68,7 +69,8 @@ type InspectionAuthorization interface {
 }
 
 // InspectionRetention must supply an approved expiry for this tenant, scope and
-// capture day on each call. No default is inferred. An enabled installation
+// capture day on each call. Return ErrInspectionDenied for a definitive refusal.
+// No default is inferred. An enabled installation
 // must also arrange physical deletion from the report store and its backups.
 type InspectionRetention func(context.Context, InspectionGrant, InspectionScope) (time.Time, error)
 
@@ -135,17 +137,43 @@ func validInspectionGrant(g InspectionGrant, subjectID int64) bool {
 	return subjectID > 0 && g.SubjectID == subjectID && g.TenantID != uuid.Nil && g.ProjectionVersion != uuid.Nil && g.SourceID > 0 && g.Environment != ""
 }
 
+// The queue persists errors in an admin-visible field. Never forward adapter
+// details or turn an interrupted policy lookup into a permanent refusal.
+func inspectionPolicyError(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.Is(err, ErrInspectionDenied):
+		return ErrInspectionDenied
+	default:
+		return ErrInspectionUnavailable
+	}
+}
+
 func (s *PrivateInspectionReports) approvedExpiry(ctx context.Context, grant InspectionGrant, scope InspectionScope) (time.Time, error) {
 	expires, err := s.retention(ctx, grant, scope)
-	if err != nil || expires.IsZero() || !expires.After(time.Now()) || ctx.Err() != nil {
+	if err := inspectionPolicyError(ctx, err); err != nil {
+		return time.Time{}, err
+	}
+	expires = expires.UTC().Truncate(time.Microsecond)
+	if !expires.After(time.Now()) {
 		return time.Time{}, ErrInspectionDenied
 	}
-	return expires.UTC().Truncate(time.Microsecond), nil
+	return expires, nil
 }
 
 // ScheduleDay makes one explicitly requested daily job. The authenticated
 // caller is always the report owner; it cannot pass another subject. No
 // subscription, recurrence, backfill or scheduling loop is created here.
+// A stale daily key returns ErrInspectionUnavailable; it cannot renew retention
+// or silently create a second attempt budget for a dead job.
 func (s *PrivateInspectionReports) ScheduleDay(ctx context.Context, scope InspectionScope, runAt time.Time) error {
 	p := rbac.FromContext(ctx)
 	if !s.ready() || p == nil || p.UserID <= 0 || !p.Can(PermAlertRead) {
@@ -173,8 +201,29 @@ func (s *PrivateInspectionReports) ScheduleDay(ctx context.Context, scope Inspec
 			VALUES ($1,$2,$3,$4,$5,$6,$7::text::date,$8,$9,$10,$11)
 			ON CONFLICT (tenant_id, subject_id, cluster_id, namespace, report_day, projection_version, rule_version) DO NOTHING`,
 			id, grant.TenantID, p.UserID, scope.ClusterID, scope.Namespace, grant.SourceID, scope.Day, grant.ProjectionVersion, inspectionRuleVersion, delegation.ID, expires)
-		if err != nil || tag.RowsAffected() == 0 {
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			// A conflicting insert can commit while INSERT waits. Use a fresh
+			// statement snapshot to see both its private row and its queue job.
+			var available bool
+			err := tx.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM obs_private_inspection_reports AS r
+				WHERE r.tenant_id=$1 AND r.subject_id=$2 AND r.cluster_id=$3 AND r.namespace=$4
+				  AND r.report_day=$5::text::date AND r.projection_version=$6 AND r.rule_version=$7
+				  AND r.datasource_id=$8 AND r.expires_at > clock_timestamp() AND r.expires_at <= $9
+				  AND (r.generated_at IS NOT NULL OR EXISTS (
+					SELECT 1 FROM platform_jobs AS j WHERE j.id=r.job_id AND j.type=$10
+					  AND j.status IN ('queued','running','failed')
+					  AND j.run_at < r.expires_at AND j.run_at < $11
+				  ))
+			)`, grant.TenantID, p.UserID, scope.ClusterID, scope.Namespace, scope.Day, grant.ProjectionVersion,
+				inspectionRuleVersion, grant.SourceID, expires, inspectionJobType, day.AddDate(0, 0, 1)).Scan(&available)
+			if err != nil || !available {
+				return ErrInspectionUnavailable
+			}
+			return nil
 		}
 		// Existing job administration endpoints can see payload and CreatedBy.
 		// Keep both identity and scope in the private table, joined by job ID.
@@ -203,14 +252,27 @@ type inspectionJob struct {
 
 func (s *PrivateInspectionReports) executionGrant(ctx context.Context, r inspectionJob) (InspectionGrant, error) {
 	g, err := s.authority.AuthorizeExecution(ctx, r.delegation, r.scope)
-	if err != nil || !validInspectionGrant(g, r.delegation.SubjectID) || g.TenantID != r.delegation.TenantID || g.ProjectionVersion != r.version || g.SourceID != r.sourceID {
+	if err := inspectionPolicyError(ctx, err); err != nil {
+		return InspectionGrant{}, err
+	}
+	if !validInspectionGrant(g, r.delegation.SubjectID) || g.TenantID != r.delegation.TenantID || g.ProjectionVersion != r.version || g.SourceID != r.sourceID {
 		return InspectionGrant{}, ErrInspectionDenied
 	}
 	expires, err := s.approvedExpiry(ctx, g, r.scope)
-	if err != nil || expires.Before(r.expiresAt) || !r.expiresAt.After(time.Now()) {
+	if err != nil {
+		return InspectionGrant{}, err
+	}
+	if expires.Before(r.expiresAt) || !r.expiresAt.After(time.Now()) {
 		return InspectionGrant{}, ErrInspectionDenied
 	}
 	return g, nil
+}
+
+func inspectionGrantFailure(err error) error {
+	if errors.Is(err, ErrInspectionDenied) {
+		return jobs.Permanent(ErrInspectionDenied)
+	}
+	return err
 }
 
 func (s *PrivateInspectionReports) execute(ctx context.Context, job *jobs.Job) error {
@@ -231,7 +293,7 @@ func (s *PrivateInspectionReports) execute(ctx context.Context, job *jobs.Job) e
 	}
 	grant, err := s.executionGrant(ctx, r)
 	if err != nil {
-		return jobs.Permanent(err)
+		return inspectionGrantFailure(err)
 	}
 	if r.generated {
 		return nil
@@ -248,7 +310,11 @@ func (s *PrivateInspectionReports) execute(ctx context.Context, job *jobs.Job) e
 	if capturedAt.Before(day) || !capturedAt.Before(day.AddDate(0, 0, 1)) {
 		return jobs.Permanent(ErrInspectionInvalid)
 	}
-	if current, err := s.executionGrant(ctx, r); err != nil || current != grant {
+	current, err := s.executionGrant(ctx, r)
+	if err != nil {
+		return inspectionGrantFailure(err)
+	}
+	if current != grant {
 		return jobs.Permanent(ErrInspectionDenied)
 	}
 	raw, err := json.Marshal(evidence)
@@ -328,7 +394,10 @@ func (s *PrivateInspectionReports) readGrant(ctx context.Context, p *rbac.Princi
 		return InspectionGrant{}, time.Time{}, ErrInspectionDenied
 	}
 	expires, err := s.approvedExpiry(ctx, g, scope)
-	return g, expires, err
+	if err != nil {
+		return InspectionGrant{}, time.Time{}, ErrInspectionDenied
+	}
+	return g, expires, nil
 }
 
 // ReadDay returns only the caller's own report at the currently authorized
