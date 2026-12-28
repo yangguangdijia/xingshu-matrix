@@ -123,6 +123,41 @@ var ErrInvalidBinding = errors.New("invalid audit metadata binding")
 
 const maxEventBytes = 256 << 10
 
+// InputDisposition identifies records that may participate in a trusted
+// source's collision accounting without exposing rejected metadata.
+type InputDisposition uint8
+
+const (
+	Unkeyed InputDisposition = iota
+	Admitted
+	ScopeBlocked
+	ShapeBlocked
+)
+
+// Classify uses the same field allowlist and rules as Normalize. For blocked
+// inputs it exposes only the key and request time to the trusted intake ledger.
+func Classify(binding Binding, input Input) (Record, InputDisposition, Counts, error) {
+	if !validBinding(binding) {
+		return Record{}, Unkeyed, Counts{}, ErrInvalidBinding
+	}
+	counts := Counts{Inputs: 1}
+	if input.Envelope.Origin != binding.Origin || input.Envelope.Version != 1 {
+		counts.Unbound++
+		return Record{}, Unkeyed, counts, nil
+	}
+	r, status := normalizeEvent(binding, input, &counts)
+	switch status {
+	case included:
+		return r, Admitted, counts, nil
+	case unusableScope:
+		return r, ScopeBlocked, counts, nil
+	case unsupportedShape:
+		return r, ShapeBlocked, counts, nil
+	default:
+		return Record{}, Unkeyed, counts, nil
+	}
+}
+
 var (
 	identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 	namespace  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -300,24 +335,24 @@ func normalizeEvent(binding Binding, input Input, counts *Counts) (Record, dispo
 	record.Key.Request.Origin = binding.Origin
 	if input.Shape == ListRequest || input.Shape == NonResource || input.Shape == ClusterResource {
 		counts.Unsupported++
-		return Record{Key: record.Key}, unsupportedShape
+		return Record{Key: record.Key, RequestAt: record.RequestAt.UTC(), StageAt: record.StageAt.UTC()}, unsupportedShape
 	}
 	if input.Shape != NamespacedResource {
 		counts.UnknownScope++
-		return Record{Key: record.Key}, unusableScope
+		return Record{Key: record.Key, RequestAt: record.RequestAt.UTC(), StageAt: record.StageAt.UTC()}, unusableScope
 	}
 	if !target || record.Target.Resource == "" || record.Target.APIVersion == "" ||
 		((record.Key.Stage == ResponseStarted || record.Key.Stage == ResponseComplete) && !response) {
 		counts.Missing++
-		return Record{Key: record.Key}, unusableScope
+		return Record{Key: record.Key, RequestAt: record.RequestAt.UTC(), StageAt: record.StageAt.UTC()}, unusableScope
 	}
 	if !namespace.MatchString(input.Namespace) || input.Namespace != record.Target.Namespace {
 		counts.UnknownScope++
-		return Record{Key: record.Key}, unusableScope
+		return Record{Key: record.Key, RequestAt: record.RequestAt.UTC(), StageAt: record.StageAt.UTC()}, unusableScope
 	}
 	if !slices.Contains(binding.Namespaces, record.Target.Namespace) {
 		counts.ExcludedNamespace++
-		return Record{Key: record.Key}, unusableScope
+		return Record{Key: record.Key, RequestAt: record.RequestAt.UTC(), StageAt: record.StageAt.UTC()}, unusableScope
 	}
 	record.RequestAt = record.RequestAt.UTC()
 	record.StageAt = record.StageAt.UTC()
