@@ -126,6 +126,7 @@ func transact[T any](ctx context.Context, l *Ledger, a Actor, o auditmetadata.Or
 	if l == nil || l.pool == nil || l.auth == nil || a.Tenant != o.Tenant || a.Subject == "" || !validOrigin(o) {
 		return zero, ErrUnavailable
 	}
+	readyToCommit := false
 	err := store.InTx(ctx, l.pool, func(tx pgx.Tx) error {
 		if l.auth.LockSource(ctx, tx, a, o, op) != nil {
 			return ErrUnavailable
@@ -135,15 +136,25 @@ func transact[T any](ctx context.Context, l *Ledger, a Actor, o auditmetadata.Or
 		if err != nil {
 			return err
 		}
-		return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		readyToCommit = true
+		return nil
 	})
 	switch {
 	case err == nil:
 		return out, nil
+	case readyToCommit && isOfflineOperation(op):
+		return zero, ErrOutcomeUnknown
 	case errors.Is(err, ErrInvalid):
 		return zero, ErrInvalid
 	case errors.Is(err, ErrExists):
 		return zero, ErrExists
+	case errors.Is(err, ErrBackpressure):
+		return zero, ErrBackpressure
+	case errors.Is(err, ErrCheckpoint):
+		return zero, ErrCheckpoint
 	default:
 		return zero, ErrUnavailable
 	}

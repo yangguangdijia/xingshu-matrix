@@ -62,45 +62,58 @@ func (l *Ledger) Import(ctx context.Context, a Actor, batch Batch) (IntakeCounts
 		if err != nil || !s.enabled || s.Version != batch.Envelope.Version {
 			return IntakeCounts{}, ErrUnavailable
 		}
-		binding := s.binding()
-		var counts IntakeCounts
-		for _, row := range batch.Rows {
-			if row.Envelope != batch.Envelope || row.Namespace != s.Namespace {
-				counts.Inputs++
-				counts.Unbound++
-				continue
-			}
-			record, status, c, err := auditmetadata.Classify(binding, row)
-			if err != nil {
-				return IntakeCounts{}, err
-			}
-			counts.add(IntakeCounts{
-				Inputs: int64(c.Inputs), Unbound: int64(c.Unbound), Malformed: int64(c.Malformed), Missing: int64(c.Missing),
-				Unsupported: int64(c.Unsupported), UnknownScope: int64(c.UnknownScope), ExcludedNamespace: int64(c.ExcludedNamespace),
-				TargetNotApplicable: int64(c.TargetNotApplicable), ResponseNotApplicable: int64(c.ResponseNotApplicable),
-			})
-			if status == auditmetadata.Unkeyed {
-				continue
-			}
-			if record.RequestAt.After(s.now) || record.StageAt.Before(record.RequestAt) || record.StageAt.After(s.now) {
-				if status == auditmetadata.Admitted {
-					counts.Malformed++
-				}
-				continue
-			}
-			if err := persistRecord(ctx, tx, s, record, status, &counts); err != nil {
-				return IntakeCounts{}, err
-			}
+		return importRows(ctx, tx, s, batch)
+	})
+}
+
+func importRows(ctx context.Context, tx pgx.Tx, s sourceState, batch Batch) (IntakeCounts, error) {
+	binding := s.binding()
+	var counts IntakeCounts
+	for _, row := range batch.Rows {
+		if row.Envelope != batch.Envelope || row.Namespace != s.Namespace {
+			counts.Inputs++
+			counts.Unbound++
+			continue
 		}
-		s.totals.add(counts)
-		_, err = tx.Exec(ctx, `UPDATE audit_offline_sources SET intake_totals=$4
-			WHERE tenant_id=$1 AND source_id=$2 AND cluster_id=$3`, o.Tenant, o.Source, o.Cluster, s.totals)
+		record, status, c, err := auditmetadata.Classify(binding, row)
 		if err != nil {
 			return IntakeCounts{}, err
 		}
-		_, err = refreshLayers(ctx, tx, s)
-		return counts, err
+		if err := applyClassified(ctx, tx, s, record, status, c, &counts); err != nil {
+			return IntakeCounts{}, err
+		}
+	}
+	return counts, finishImport(ctx, tx, s, counts)
+}
+
+func applyClassified(ctx context.Context, tx pgx.Tx, s sourceState, record auditmetadata.Record, status auditmetadata.InputDisposition, c auditmetadata.Counts, counts *IntakeCounts) error {
+	counts.add(IntakeCounts{
+		Inputs: int64(c.Inputs), Unbound: int64(c.Unbound), Malformed: int64(c.Malformed), Missing: int64(c.Missing),
+		Unsupported: int64(c.Unsupported), UnknownScope: int64(c.UnknownScope), ExcludedNamespace: int64(c.ExcludedNamespace),
+		TargetNotApplicable: int64(c.TargetNotApplicable), ResponseNotApplicable: int64(c.ResponseNotApplicable),
 	})
+	if status == auditmetadata.Unkeyed {
+		return nil
+	}
+	if record.RequestAt.After(s.now) || record.StageAt.Before(record.RequestAt) || record.StageAt.After(s.now) {
+		if status == auditmetadata.Admitted {
+			counts.Malformed++
+		}
+		return nil
+	}
+	return persistRecord(ctx, tx, s, record, status, counts)
+}
+
+func finishImport(ctx context.Context, tx pgx.Tx, s sourceState, counts IntakeCounts) error {
+	o := s.Origin
+	s.totals.add(counts)
+	_, err := tx.Exec(ctx, `UPDATE audit_offline_sources SET intake_totals=$4
+		WHERE tenant_id=$1 AND source_id=$2 AND cluster_id=$3`, o.Tenant, o.Source, o.Cluster, s.totals)
+	if err != nil {
+		return err
+	}
+	_, err = refreshLayers(ctx, tx, s)
+	return err
 }
 
 const (
