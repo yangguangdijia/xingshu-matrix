@@ -112,12 +112,12 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 
 	al := g.Group("/alerts")
 	d.APIDoc.Handle(al, http.MethodGet, "", apidoc.Op{
-		Stability: apidoc.Stable, Resp: httpx.PageResult[Alert]{}, NonNullItems: true, Errors: []int{400, 404, 500},
+		Stability: apidoc.Stable, Resp: httpx.PageResult[Alert]{}, NonNullItems: true, Errors: []int{400, 404, 409, 500},
 		Params: apidoc.PageParams(apidoc.Query("status", "string"), apidoc.Query("handle_status", "string"),
 			apidoc.Query("severity", "string"), apidoc.Query("q", "string"), apidoc.Query("datasource", "integer"), apidoc.Query("cluster_id", "string")),
 	}, rbac.RequirePerm(PermAlertRead), m.listAlerts)
 	d.APIDoc.Handle(al, http.MethodGet, "/:id", apidoc.Op{
-		Stability: apidoc.Stable, Resp: Alert{}, Errors: []int{400, 404, 500},
+		Stability: apidoc.Stable, Resp: Alert{}, Errors: []int{400, 404, 409, 500},
 		Params: []apidoc.Parameter{apidoc.Query("cluster_id", "string")},
 	}, rbac.RequirePerm(PermAlertRead), m.getAlert)
 	al.POST("/:id/ack", rbac.RequirePerm(PermAlertHandle), m.ackAlert)

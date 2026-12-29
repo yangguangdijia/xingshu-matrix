@@ -186,6 +186,10 @@ func (spec Op) apply(op *Operation) {
 		op.DeprecatedSince = d.Since
 		op.SunsetVersion = d.NotBefore
 		for code, r := range op.Responses {
+			// Group authentication and the password gate can reject before route middleware.
+			if code == "401" || code == "403" {
+				continue
+			}
 			r.Headers = map[string]Header{
 				"Deprecation": {Description: "RFC 9745 structured date (@Unix seconds)", Schema: &Schema{Type: "string"}},
 				"Sunset":      {Description: "RFC 8594 HTTP-date", Schema: &Schema{Type: "string"}},
