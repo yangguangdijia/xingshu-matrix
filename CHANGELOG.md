@@ -7,6 +7,11 @@
 
 ---
 
+## 未发布
+
+- 可观测：增加仅供显式内部模拟的私有通知出箱。对已定界的普通告警按收件人和渠道幂等登记、限频与合并；只有可证明未发出的失败允许自动退避，结果未知留待回执核对。未接现有通知路由或真实渠道。
+- 数据库：新增 observability 迁移 `0014_scoped_notify_outbox` 与 `0015_scoped_notify_attempts`。
+
 ## v1.34.1（预览）— 2026-12-17
 
 - 前端基础样式与脚本统一改用 `xs-` 前缀命名：`xs-ui.css`、`xs-ui.js`、`xs-charts.css`、`xs-charts.js`、`xs-hero.css`；图表辅助函数改为 `window.XSCharts`。主题偏好的本地存储键改为 `xs-theme`，升级后浏览器会恢复默认主题一次。
