@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/ai"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/apidoc"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/app"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/approval"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
@@ -100,7 +101,10 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 
 func (m *Module) mount(r, public *gin.RouterGroup) {
 	g := r.Group("/hosts")
-	g.GET("", rbac.RequirePerm(permRead), m.listHosts)
+	d.APIDoc.Handle(g, http.MethodGet, "", apidoc.Op{
+		Stability: apidoc.Stable, Resp: httpx.PageResult[Host]{}, NonNullItems: true, Errors: []int{500},
+		Params: apidoc.PageParams(apidoc.Query("env", "string"), apidoc.Query("keyword", "string"), apidoc.Query("online", "boolean")),
+	}, rbac.RequirePerm(permRead), m.listHosts)
 	g.POST("", rbac.RequirePerm(permWrite), m.createHost)
 	g.POST("/batch-exec", rbac.RequirePerm(permExec), m.batchExec)
 	g.GET("/enroll-tokens", rbac.RequirePerm(permWrite), m.listTokens)

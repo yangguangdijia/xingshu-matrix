@@ -21,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/apidoc"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/app"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/approval"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/audit"
@@ -137,7 +138,10 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 	g.POST("/agent", rbac.RequirePerm(PermClusterManage), m.createAgentCluster)
 	g.POST("/:id/agent/manifest", rbac.RequirePerm(PermClusterManage), m.agentManifest)
 	g.POST("/:id/agent/reset", rbac.RequirePerm(PermClusterManage), m.resetAgentBinding)
-	g.GET("", rbac.RequirePerm(PermClusterRead), m.listClusters)
+	d.APIDoc.Handle(g, http.MethodGet, "", apidoc.Op{
+		Stability: apidoc.Stable, Resp: httpx.PageResult[Cluster]{}, NonNullItems: true, Errors: []int{500},
+		Params: apidoc.PageParams(apidoc.Query("env", "string"), apidoc.Query("keyword", "string")),
+	}, rbac.RequirePerm(PermClusterRead), m.listClusters)
 	g.GET("/health", rbac.RequirePerm(PermClusterRead), m.clusterHealth)
 	g.POST("", rbac.RequirePerm(PermClusterManage), m.createCluster)
 	g.POST("/contexts", rbac.RequirePerm(PermClusterManage), m.listKubeconfigContexts)

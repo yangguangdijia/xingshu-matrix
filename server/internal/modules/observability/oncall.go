@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/apidoc"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/audit"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
@@ -29,8 +31,13 @@ func (m *Module) registerOncall(r *gin.RouterGroup) {
 	g := r.Group("/oncall")
 	rd, mg := rbac.RequirePerm(PermOncallRead), rbac.RequirePerm(PermOncallManage)
 	g.GET("/overview", rd, m.ocOverview)
-	g.GET("/current", rd, m.ocCurrent)
-	g.GET("/schedules", rd, m.ocListSchedules)
+	m.d.APIDoc.Handle(g, http.MethodGet, "/current", apidoc.Op{
+		Stability: apidoc.Stable, Resp: currentDutyList{}, NonNullItems: true, Errors: []int{500},
+		Params: []apidoc.Parameter{apidoc.Query("schedule_id", "integer")},
+	}, rd, m.ocCurrent)
+	m.d.APIDoc.Handle(g, http.MethodGet, "/schedules", apidoc.Op{
+		Stability: apidoc.Stable, Resp: scheduleList{}, NonNullItems: true, Errors: []int{500},
+	}, rd, m.ocListSchedules)
 	g.POST("/schedules", mg, m.ocSaveSchedule)
 	g.GET("/schedules/:id", rd, m.ocGetSchedule)
 	g.PUT("/schedules/:id", mg, m.ocSaveSchedule)
@@ -40,7 +47,10 @@ func (m *Module) registerOncall(r *gin.RouterGroup) {
 	g.POST("/schedules/:id/overrides", mg, m.ocCreateOverride)
 	g.DELETE("/overrides/:id", mg, m.ocDeleteOverride)
 
-	g.GET("/incidents", rd, m.ocListIncidents)
+	m.d.APIDoc.Handle(g, http.MethodGet, "/incidents", apidoc.Op{
+		Stability: apidoc.Stable, Resp: httpx.PageResult[incidentRow]{}, NonNullItems: true, Errors: []int{500},
+		Params: []apidoc.Parameter{apidoc.Query("page", "integer"), apidoc.Query("page_size", "integer"), apidoc.Query("status", "string"), apidoc.Query("severity", "string"), apidoc.Query("q", "string")},
+	}, rd, m.ocListIncidents)
 	g.POST("/incidents", mg, m.ocCreateIncident)
 	g.GET("/incidents/:id", rd, m.ocGetIncident)
 	g.POST("/incidents/:id/ack", mg, m.ocIncidentAction("ack"))
@@ -110,19 +120,42 @@ type scheduleIn struct {
 	Enabled     *bool  `json:"enabled"`
 }
 
+type scheduleRow struct {
+	ID          int64     `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Env         string    `json:"env"`
+	Timezone    string    `json:"timezone"`
+	Enabled     bool      `json:"enabled"`
+	CreatedBy   string    `json:"created_by"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type scheduleList struct {
+	Items []scheduleRow `json:"items"`
+	Total int           `json:"total"`
+}
+
 func (m *Module) ocListSchedules(c *gin.Context) {
-	items, err := collect(m.d.DB.Query(c, `SELECT * FROM oncall_schedules ORDER BY id`))
+	rows, err := m.d.DB.Query(c, `SELECT id,name,description,env,timezone,enabled,created_by,created_at,updated_at FROM oncall_schedules ORDER BY id`)
 	if err != nil {
 		pgFail(c, err)
 		return
 	}
-	out := []map[string]any{}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByName[scheduleRow])
+	if err != nil {
+		pgFail(c, err)
+		return
+	}
+	out := scheduleList{Items: []scheduleRow{}}
 	for _, s := range items {
-		if canEnv(c, s["env"].(string)) {
-			out = append(out, s)
+		if canEnv(c, s.Env) {
+			out.Items = append(out.Items, s)
 		}
 	}
-	httpx.OK(c, gin.H{"items": out, "total": len(out)})
+	out.Total = len(out.Items)
+	httpx.OK(c, out)
 }
 
 func (m *Module) ocSaveSchedule(c *gin.Context) {
@@ -381,13 +414,30 @@ func CurrentShift(r Rotation, ovs []Override, now time.Time) (Shift, bool) {
 	return s, true
 }
 
-func (m *Module) currentOncall(ctx context.Context, p *rbac.Principal, scheduleID int64) ([]gin.H, error) {
+type currentDuty struct {
+	ScheduleID   int64     `json:"schedule_id"`
+	Schedule     string    `json:"schedule"`
+	Env          string    `json:"env"`
+	Layer        int       `json:"layer"`
+	Username     string    `json:"username"`
+	StartsAt     time.Time `json:"starts_at"`
+	EndsAt       time.Time `json:"ends_at"`
+	Override     bool      `json:"override"`
+	NextUsername string    `json:"next_username"`
+	NextStartsAt time.Time `json:"next_starts_at"`
+}
+
+type currentDutyList struct {
+	Items []currentDuty `json:"items"`
+}
+
+func (m *Module) currentOncall(ctx context.Context, p *rbac.Principal, scheduleID int64) ([]currentDuty, error) {
 	now := time.Now()
 	scheds, err := collect(m.d.DB.Query(ctx, `SELECT id,name,env FROM oncall_schedules WHERE enabled AND ($1=0 OR id=$1) ORDER BY id`, scheduleID))
 	if err != nil {
 		return nil, err
 	}
-	out := []gin.H{}
+	out := []currentDuty{}
 	for _, s := range scheds {
 		env := s["env"].(string)
 		if p != nil && env != "" && !p.CanEnv(env) {
@@ -429,8 +479,8 @@ func (m *Module) currentOncall(ctx context.Context, p *rbac.Principal, scheduleI
 			if !ok {
 				continue
 			}
-			out = append(out, gin.H{"schedule_id": sid, "schedule": s["name"], "env": env, "layer": r.Layer, "username": sh.Username,
-				"starts_at": sh.Start, "ends_at": sh.End, "override": sh.Override, "next_username": sh.NextUsername, "next_starts_at": sh.NextStart})
+			out = append(out, currentDuty{ScheduleID: sid, Schedule: s["name"].(string), Env: env, Layer: r.Layer, Username: sh.Username,
+				StartsAt: sh.Start, EndsAt: sh.End, Override: sh.Override, NextUsername: sh.NextUsername, NextStartsAt: sh.NextStart})
 		}
 	}
 	return out, nil
@@ -443,7 +493,7 @@ func (m *Module) ocCurrent(c *gin.Context) {
 		pgFail(c, err)
 		return
 	}
-	httpx.OK(c, gin.H{"items": cur})
+	httpx.OK(c, currentDutyList{Items: cur})
 }
 
 func (m *Module) ocOverview(c *gin.Context) {
@@ -506,6 +556,26 @@ type incidentIn struct {
 	AssignedTo  string `json:"assigned_to"`
 }
 
+type incidentRow struct {
+	ID          int64      `json:"id"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Severity    string     `json:"severity"`
+	Status      string     `json:"status"`
+	Service     string     `json:"service"`
+	Env         string     `json:"env"`
+	ScheduleID  *int64     `json:"schedule_id"`
+	AssignedTo  string     `json:"assigned_to"`
+	DeclaredBy  string     `json:"declared_by"`
+	DeclaredAt  time.Time  `json:"declared_at"`
+	AckedBy     string     `json:"acked_by"`
+	AckedAt     *time.Time `json:"acked_at"`
+	ResolvedBy  string     `json:"resolved_by"`
+	ResolvedAt  *time.Time `json:"resolved_at"`
+	ResolveNote string     `json:"resolve_note"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
 func (m *Module) ocListIncidents(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("page_size", "50"))
 	if limit <= 0 || limit > 200 {
@@ -517,14 +587,20 @@ func (m *Module) ocListIncidents(c *gin.Context) {
 	}
 	where := `WHERE ($1='' OR status=$1) AND ($2='' OR severity=$2) AND ($3='' OR title ILIKE '%'||$3||'%' OR service ILIKE '%'||$3||'%')`
 	args := []any{c.Query("status"), c.Query("severity"), strings.TrimSpace(c.Query("q"))}
-	items, err := collect(m.d.DB.Query(c, `SELECT * FROM oncall_incidents `+where+` ORDER BY declared_at DESC`, args...))
+	const cols = `id,title,description,severity,status,service,env,schedule_id,assigned_to,declared_by,declared_at,acked_by,acked_at,resolved_by,resolved_at,resolve_note,updated_at`
+	rows, err := m.d.DB.Query(c, `SELECT `+cols+` FROM oncall_incidents `+where+` ORDER BY declared_at DESC`, args...)
 	if err != nil {
 		pgFail(c, err)
 		return
 	}
-	vis := []map[string]any{}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByName[incidentRow])
+	if err != nil {
+		pgFail(c, err)
+		return
+	}
+	vis := []incidentRow{}
 	for _, x := range items {
-		if canEnv(c, x["env"].(string)) {
+		if canEnv(c, x.Env) {
 			vis = append(vis, x)
 		}
 	}
@@ -537,7 +613,7 @@ func (m *Module) ocListIncidents(c *gin.Context) {
 	if to > total {
 		to = total
 	}
-	httpx.OK(c, gin.H{"items": vis[from:to], "total": total, "page": page, "page_size": limit})
+	httpx.OK(c, httpx.PageResult[incidentRow]{Items: vis[from:to], Total: int64(total), Page: page, PageSize: limit})
 }
 
 func (m *Module) ocCreateIncident(c *gin.Context) {
@@ -564,8 +640,8 @@ func (m *Module) ocCreateIncident(c *gin.Context) {
 			}
 			best := 99
 			for _, w := range cur {
-				if l := w["layer"].(int); l < best {
-					best, assignee, auto = l, w["username"].(string), true
+				if l := w.Layer; l < best {
+					best, assignee, auto = l, w.Username, true
 				}
 			}
 		}

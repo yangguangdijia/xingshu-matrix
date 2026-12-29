@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/ai"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/apidoc"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/app"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/approval"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/audit"
@@ -157,7 +158,13 @@ func New(d *app.Deps, c Core, mods []app.Module) *gin.Engine {
 				DurationMs: int(r.Duration.Milliseconds()), UserAgent: r.UserAgent, Detail: detail, CreatedAt: time.Now()})
 		},
 	})
-	e.Any("/mcp", gin.WrapH(mcpSrv))
+	d.APIDoc = apidoc.NewRegistry()
+	e.Match([]string{http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodHead, http.MethodOptions, http.MethodDelete, http.MethodConnect, http.MethodTrace}, "/mcp", gin.WrapH(mcpSrv))
+	d.APIDoc.Handle(&e.RouterGroup, http.MethodPost, "/mcp", apidoc.Op{
+		Stability: apidoc.Beta, Req: mcp.Request{}, Resp: mcp.Response{}, Raw: true,
+		RequestUnion: true, APITokenOnly: true, Params: []apidoc.Parameter{apidoc.HeaderParameter("MCP-Protocol-Version")},
+		Errors: []int{202, 400, 401, 403, 413, 415, 429},
+	}, gin.WrapH(mcpSrv))
 	if c.Backup != nil {
 		backup.RegisterRoutes(authed, backup.APIDeps{Runner: c.Backup, Audit: c.Audit})
 	}
@@ -171,6 +178,7 @@ func New(d *app.Deps, c Core, mods []app.Module) *gin.Engine {
 		m.Register(authed.Group(""), d)
 	}
 
+	apidoc.Register(authed, e, d.APIDoc)
 	e.NoRoute(web.NoRoute(d.Cfg.Server.StaticDir))
 	return e
 }

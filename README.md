@@ -203,6 +203,16 @@ docker build -f Dockerfile.cluster-agent --build-arg VERSION=v1.34.1 \
 | `docs/` | 架构、开发规范与接口文档 |
 | `tests/` | 前端、后端与浏览器测试 |
 
+## 稳定 API 契约（未发布）
+
+此功能仅在开发分支，未包含在本页标注的发布版本中。
+
+- 已认证调用者可用 `GET /api/v1/openapi.json` 获取完整 OpenAPI 3.0 JSON，或加 `?envelope=1` 获取平台信封。用于比较或客户端的文件，请从 `GET /api/v1/openapi.json?view=stable` 导出并保存为本地 JSON。导出不会改变接口的认证、权限或数据范围。
+- 从 `server/` 目录运行 `go run ./cmd/matrix-contract compare <基线快照.json> <候选快照.json>`。命令仅读本地文件，输出 JSON。独立可执行文件返回 `0`（兼容）、`1`（破坏性变化）、`2`（输入或执行错误）。比较范围仅限稳定快照中的已声明契约，不代替业务行为验证。
+- Go 源码入口为 [`server/pkg/matrixclient`](server/pkg/matrixclient/client.go)：调用 `matrixclient.New(baseURL, token, snapshot, nil)` 创建客户端，再用 `Get` 按 `operationId` 读取数据。Python 源码入口为 [`sdk/python/matrixclient`](sdk/python/matrixclient/__init__.py)：将 `sdk/python` 加入 `PYTHONPATH`，调用 `matrixclient.Client(base_url, token, snapshot)`，再用 `client.get("getClusters")`。两者都接收同一份本地快照；基地址应为平台地址，可带反代前缀，不带 `/api/v1`。
+
+稳定视图目前仅覆盖集群、主机、堡垒机资产和节点、数据源、告警及值班/故障的部分 `GET`。客户端不自动发现、不跟随重定向、不提供写操作；MCP 为 beta，不纳入稳定视图。弃用元数据支持 `Deprecation` 与 `Sunset`，本次未给现有操作设置退役日期。Go/Python 客户端尚未作为 SDK 发布。
+
 ## 文档
 
 | 文档 | 说明 |

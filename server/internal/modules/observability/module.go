@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/apidoc"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/app"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/audit"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/crypto"
@@ -82,7 +84,10 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 	g := r.Group("/observability")
 
 	ds := g.Group("/datasources")
-	ds.GET("", rbac.RequirePerm(PermDSRead), m.listDS)
+	d.APIDoc.Handle(ds, http.MethodGet, "", apidoc.Op{
+		Stability: apidoc.Stable, Resp: []*DataSource{}, NonNullData: true, Errors: []int{500},
+		Params: []apidoc.Parameter{apidoc.Query("type", "string")},
+	}, rbac.RequirePerm(PermDSRead), m.listDS)
 	ds.GET("/resolve", rbac.RequirePerm(PermDSRead), m.resolveDS)
 	ds.POST("", rbac.RequirePerm(PermDSManage), m.createDS)
 	ds.POST("/test", rbac.RequirePerm(PermDSManage), m.testDraftDS)
@@ -106,8 +111,15 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 	g.GET("/metrics/sparklines", rbac.RequirePerm(permSparkWorkloadRead), m.sparklines)
 
 	al := g.Group("/alerts")
-	al.GET("", rbac.RequirePerm(PermAlertRead), m.listAlerts)
-	al.GET("/:id", rbac.RequirePerm(PermAlertRead), m.getAlert)
+	d.APIDoc.Handle(al, http.MethodGet, "", apidoc.Op{
+		Stability: apidoc.Stable, Resp: httpx.PageResult[Alert]{}, NonNullItems: true, Errors: []int{400, 404, 409, 500},
+		Params: apidoc.PageParams(apidoc.Query("status", "string"), apidoc.Query("handle_status", "string"),
+			apidoc.Query("severity", "string"), apidoc.Query("q", "string"), apidoc.Query("datasource", "integer"), apidoc.Query("cluster_id", "string")),
+	}, rbac.RequirePerm(PermAlertRead), m.listAlerts)
+	d.APIDoc.Handle(al, http.MethodGet, "/:id", apidoc.Op{
+		Stability: apidoc.Stable, Resp: Alert{}, Errors: []int{400, 404, 409, 500},
+		Params: []apidoc.Parameter{apidoc.Query("cluster_id", "string")},
+	}, rbac.RequirePerm(PermAlertRead), m.getAlert)
 	al.POST("/:id/ack", rbac.RequirePerm(PermAlertHandle), m.ackAlert)
 	al.POST("/:id/close", rbac.RequirePerm(PermAlertHandle), m.closeAlert)
 	al.POST("/:id/claim", rbac.RequirePerm(PermAlertHandle), m.claimAlert)
