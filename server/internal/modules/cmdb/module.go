@@ -25,6 +25,7 @@ var migrations embed.FS
 type Module struct {
 	db        store.DB
 	inventory InventorySource
+	discovery SyntheticDiscoverySource
 }
 
 func New() *Module             { return &Module{} }
@@ -61,6 +62,11 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 	g.POST("/relations", rbac.RequirePerm("cmdb:write"), m.createRelation)
 	g.DELETE("/relations/:id", rbac.RequirePerm("cmdb:write"), m.deleteRelation)
 	g.POST("/discover", rbac.RequirePerm("cmdb:source", "host:read"), m.discover)
+	if m.discovery != nil {
+		g.POST("/discovery/:source/reconcile", rbac.RequirePerm("cmdb:source", "cmdb:write"), m.reconcileSynthetic)
+		g.GET("/discovery/removals", rbac.RequirePerm("cmdb:read", "cluster:read", "namespace:read", "workload:read"), m.listDiscoveryRemovals)
+		g.POST("/discovery/removals/:id/decide", rbac.RequirePerm("cmdb:confirm", "cluster:read", "namespace:read", "workload:read"), m.decideDiscoveryRemoval)
+	}
 	g.POST("/resources/:uid/confirm", rbac.RequirePerm("cmdb:confirm"), m.decide("confirmed"))
 	g.POST("/resources/:uid/ignore", rbac.RequirePerm("cmdb:confirm"), m.decide("ignored"))
 }
