@@ -79,14 +79,14 @@ func importRows(ctx context.Context, tx pgx.Tx, s sourceState, batch Batch) (Int
 		if err != nil {
 			return IntakeCounts{}, err
 		}
-		if err := applyClassified(ctx, tx, s, record, status, c, &counts); err != nil {
+		if err := applyClassified(ctx, tx, s, record, status, c, &counts, auditmetadata.ObservationAnnotation{}); err != nil {
 			return IntakeCounts{}, err
 		}
 	}
 	return counts, finishImport(ctx, tx, s, counts)
 }
 
-func applyClassified(ctx context.Context, tx pgx.Tx, s sourceState, record auditmetadata.Record, status auditmetadata.InputDisposition, c auditmetadata.Counts, counts *IntakeCounts) error {
+func applyClassified(ctx context.Context, tx pgx.Tx, s sourceState, record auditmetadata.Record, status auditmetadata.InputDisposition, c auditmetadata.Counts, counts *IntakeCounts, annotation auditmetadata.ObservationAnnotation) error {
 	counts.add(IntakeCounts{
 		Inputs: int64(c.Inputs), Unbound: int64(c.Unbound), Malformed: int64(c.Malformed), Missing: int64(c.Missing),
 		Unsupported: int64(c.Unsupported), UnknownScope: int64(c.UnknownScope), ExcludedNamespace: int64(c.ExcludedNamespace),
@@ -101,7 +101,7 @@ func applyClassified(ctx context.Context, tx pgx.Tx, s sourceState, record audit
 		}
 		return nil
 	}
-	return persistRecord(ctx, tx, s, record, status, counts)
+	return persistRecord(ctx, tx, s, record, status, counts, annotation)
 }
 
 func finishImport(ctx context.Context, tx pgx.Tx, s sourceState, counts IntakeCounts) error {
@@ -144,7 +144,7 @@ type approvedMetadata struct {
 
 func requestKey(id string) [32]byte { return sha256.Sum256([]byte(id)) }
 
-func persistRecord(ctx context.Context, tx pgx.Tx, s sourceState, r auditmetadata.Record, disposition auditmetadata.InputDisposition, c *IntakeCounts) error {
+func persistRecord(ctx context.Context, tx pgx.Tx, s sourceState, r auditmetadata.Record, disposition auditmetadata.InputDisposition, c *IntakeCounts, annotation auditmetadata.ObservationAnnotation) error {
 	o := s.Origin
 	key := requestKey(r.Key.Request.AuditID)
 	at := r.RequestAt.Truncate(time.Microsecond)
@@ -218,9 +218,13 @@ func persistRecord(ctx context.Context, tx pgx.Tx, s sourceState, r auditmetadat
 		return ErrInvalid
 	}
 	if state == "" {
+		var provenance any
+		if next == admitted && s.Fields.ObservationAnnotations && !annotation.Empty() {
+			provenance = annotation
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO audit_offline_records
-			(tenant_id, source_id, cluster_id, request_key, stage, state, approved_digest, metadata)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, o.Tenant, o.Source, o.Cluster, key[:], stage, next, digest, metadata)
+			(tenant_id, source_id, cluster_id, request_key, stage, state, approved_digest, metadata, observation_annotation)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, o.Tenant, o.Source, o.Cluster, key[:], stage, next, digest, metadata, provenance)
 		return err
 	}
 	switch {
@@ -249,7 +253,7 @@ func persistRecord(ctx context.Context, tx pgx.Tx, s sourceState, r auditmetadat
 		}
 	}
 	// Never replace the first approved metadata or digest with a competitor.
-	_, err = tx.Exec(ctx, `UPDATE audit_offline_records SET state=$6
+	_, err = tx.Exec(ctx, `UPDATE audit_offline_records SET state=$6, observation_annotation=NULL
 		WHERE tenant_id=$1 AND source_id=$2 AND cluster_id=$3 AND request_key=$4 AND stage=$5`,
 		o.Tenant, o.Source, o.Cluster, key[:], stage, next)
 	return err

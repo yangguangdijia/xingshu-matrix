@@ -48,6 +48,7 @@ const (
 // The normalizer still validates applicable fields before optional projection.
 type Fields struct {
 	Subject, ObjectName, Subresource, ResponseCode bool
+	ObservationAnnotations                         bool
 }
 
 // Config binds one authenticated offline lane to one canonical namespace. The
@@ -66,12 +67,13 @@ type Actor struct{ Tenant, Subject string }
 type Operation string
 
 const (
-	RegisterSource Operation = "register_source"
-	SwitchSource   Operation = "switch_source"
-	ImportMetadata Operation = "import_metadata"
-	ReadMetadata   Operation = "read_metadata"
-	ReadStatistics Operation = "read_statistics"
-	ExpireMetadata Operation = "expire_metadata"
+	RegisterSource  Operation = "register_source"
+	SwitchSource    Operation = "switch_source"
+	ImportMetadata  Operation = "import_metadata"
+	ReadMetadata    Operation = "read_metadata"
+	ReadObservation Operation = "read_observation"
+	ReadStatistics  Operation = "read_statistics"
+	ExpireMetadata  Operation = "expire_metadata"
 )
 
 // Authority must authenticate the actor and pin the current per-source grant
@@ -175,10 +177,10 @@ func (l *Ledger) Register(ctx context.Context, a Actor, c Config) error {
 		o, f := c.Origin, c.Fields
 		_, err := tx.Exec(ctx, `INSERT INTO audit_offline_sources
 			(tenant_id, source_id, cluster_id, namespace, import_version, stages, include_subject,
-			 include_object_name, include_subresource, include_response_code, retention_seconds)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+			 include_object_name, include_subresource, include_response_code, retention_seconds, include_observation_annotations)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
 			o.Tenant, o.Source, o.Cluster, c.Namespace, int32(c.Version), stages, f.Subject, f.ObjectName,
-			f.Subresource, f.ResponseCode, int32(c.Retention/time.Second))
+			f.Subresource, f.ResponseCode, int32(c.Retention/time.Second), f.ObservationAnnotations)
 		if store.IsUniqueViolation(err) {
 			return struct{}{}, ErrExists
 		}
@@ -223,9 +225,11 @@ func lockSource(ctx context.Context, tx pgx.Tx, o auditmetadata.Origin) (sourceS
 		SET observed_at=GREATEST(observed_at, clock_timestamp())
 		WHERE tenant_id=$1 AND source_id=$2 AND cluster_id=$3
 		RETURNING namespace, import_version, stages, include_subject, include_object_name,
-		          include_subresource, include_response_code, retention_seconds, enabled, observed_at, intake_totals`,
+		          include_subresource, include_response_code, retention_seconds, enabled, observed_at, intake_totals,
+		          include_observation_annotations`,
 		o.Tenant, o.Source, o.Cluster).Scan(&s.Namespace, &version, &stages, &s.Fields.Subject,
-		&s.Fields.ObjectName, &s.Fields.Subresource, &s.Fields.ResponseCode, &retention, &s.enabled, &s.now, &s.totals)
+		&s.Fields.ObjectName, &s.Fields.Subresource, &s.Fields.ResponseCode, &retention, &s.enabled, &s.now, &s.totals,
+		&s.Fields.ObservationAnnotations)
 	if err != nil {
 		return sourceState{}, ErrUnavailable
 	}

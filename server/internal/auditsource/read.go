@@ -15,29 +15,11 @@ import (
 // Authority must grant the actual metadata read, including the source's exact
 // namespace and approved fields; an intake grant alone is insufficient.
 func (l *Ledger) Metadata(ctx context.Context, a Actor, key auditmetadata.RecordKey) (auditmetadata.Record, error) {
-	o := key.Request.Origin
-	r, err := transact(ctx, l, a, o, ReadMetadata, func(tx pgx.Tx) (*auditmetadata.Record, error) {
-		s, err := lockSource(ctx, tx, o)
-		if err != nil {
+	r, err := transact(ctx, l, a, key.Request.Origin, ReadMetadata, func(tx pgx.Tx) (*auditmetadata.Record, error) {
+		data, err := readRetained(ctx, tx, key, false)
+		if err != nil || data == nil {
 			return nil, err
 		}
-		if !s.enabled || !identifier.MatchString(key.Request.AuditID) || !slices.Contains(s.Stages, key.Stage) {
-			return nil, nil
-		}
-		digest := requestKey(key.Request.AuditID)
-		var data approvedMetadata
-		err = tx.QueryRow(ctx, `SELECT r.metadata
-			FROM audit_offline_records r JOIN audit_offline_requests q
-			USING (tenant_id, source_id, cluster_id, request_key)
-			WHERE r.tenant_id=$1 AND r.source_id=$2 AND r.cluster_id=$3 AND r.request_key=$4 AND r.stage=$5
-			  AND r.state='admitted' AND q.request_at>$6`, o.Tenant, o.Source, o.Cluster, digest[:], string(key.Stage), s.cutoff()).Scan(&data)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		if err != nil || data.AuditID != key.Request.AuditID {
-			return nil, ErrUnavailable
-		}
-		data.Record.Key = key
 		return &data.Record, nil
 	})
 	if err != nil {
@@ -47,6 +29,39 @@ func (l *Ledger) Metadata(ctx context.Context, a Actor, key auditmetadata.Record
 		return auditmetadata.Record{}, ErrUnavailable
 	}
 	return *r, nil
+}
+
+type retainedRecord struct {
+	approvedMetadata
+	annotation       *auditmetadata.ObservationAnnotation
+	annotationPolicy bool
+}
+
+func readRetained(ctx context.Context, tx pgx.Tx, key auditmetadata.RecordKey, includeAnnotation bool) (*retainedRecord, error) {
+	o := key.Request.Origin
+	s, err := lockSource(ctx, tx, o)
+	if err != nil {
+		return nil, err
+	}
+	if !s.enabled || !identifier.MatchString(key.Request.AuditID) || !slices.Contains(s.Stages, key.Stage) {
+		return nil, nil
+	}
+	digest := requestKey(key.Request.AuditID)
+	data := retainedRecord{annotationPolicy: s.Fields.ObservationAnnotations}
+	err = tx.QueryRow(ctx, `SELECT r.metadata, CASE WHEN $7::boolean THEN r.observation_annotation END
+		FROM audit_offline_records r JOIN audit_offline_requests q
+		USING (tenant_id, source_id, cluster_id, request_key)
+		WHERE r.tenant_id=$1 AND r.source_id=$2 AND r.cluster_id=$3 AND r.request_key=$4 AND r.stage=$5
+		  AND r.state='admitted' AND q.request_at>$6`, o.Tenant, o.Source, o.Cluster, digest[:], string(key.Stage), s.cutoff(),
+		includeAnnotation && s.Fields.ObservationAnnotations).Scan(&data.approvedMetadata, &data.annotation)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil || data.AuditID != key.Request.AuditID || (data.annotation != nil && !data.annotation.Valid()) {
+		return nil, ErrUnavailable
+	}
+	data.Record.Key = key
+	return &data, nil
 }
 
 type LayerCounts struct {
