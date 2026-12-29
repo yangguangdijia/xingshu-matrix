@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/apidoc"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/app"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/approval"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
@@ -111,9 +112,16 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 	}
 	g := r.Group("/bastion")
 
-	g.GET("/assets", rbac.RequirePerm(PermRead), m.listAssets)
-	g.POST("/assets", rbac.RequirePerm(PermManage), m.createAsset)
-	g.GET("/assets/:id", rbac.RequirePerm(PermRead), m.getAsset)
+	d.APIDoc.Handle(g, http.MethodGet, "/assets", apidoc.Op{
+		Stability: apidoc.Stable, Resp: httpx.PageResult[Asset]{}, NonNullItems: true, Errors: []int{500},
+		Params: apidoc.PageParams(apidoc.Query("q", "string"), apidoc.Query("protocol", "string"), apidoc.Query("env", "string"), apidoc.Query("node_id", "string")),
+	}, rbac.RequirePerm(PermRead), m.listAssets)
+	d.APIDoc.Handle(g, http.MethodPost, "/assets", apidoc.Op{
+		Stability: apidoc.Internal, Req: assetIn{}, Resp: Asset{}, Status: http.StatusCreated, Errors: []int{400, 409, 500},
+	}, rbac.RequirePerm(PermManage), m.createAsset)
+	d.APIDoc.Handle(g, http.MethodGet, "/assets/:id", apidoc.Op{
+		Stability: apidoc.Stable, Resp: Asset{}, Errors: []int{400, 404, 500},
+	}, rbac.RequirePerm(PermRead), m.getAsset)
 	g.PUT("/assets/:id", rbac.RequirePerm(PermManage), m.updateAsset)
 	g.DELETE("/assets/:id", rbac.RequirePerm(PermManage), m.deleteAsset)
 
@@ -178,7 +186,9 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 	// 控制台总览
 	g.GET("/overview", rbac.RequirePerm(PermRead), m.overview)
 	// 资产树节点
-	g.GET("/nodes", rbac.RequirePerm(PermRead), m.listNodes)
+	d.APIDoc.Handle(g, http.MethodGet, "/nodes", apidoc.Op{
+		Stability: apidoc.Stable, Resp: []Node{}, NonNullData: true, Errors: []int{500},
+	}, rbac.RequirePerm(PermRead), m.listNodes)
 	g.POST("/nodes", rbac.RequirePerm(PermManage), m.saveNode)
 	g.PUT("/nodes/:id", rbac.RequirePerm(PermManage), m.saveNode)
 	g.DELETE("/nodes/:id", rbac.RequirePerm(PermManage), m.deleteNode)

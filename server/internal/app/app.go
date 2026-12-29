@@ -28,6 +28,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/ai"
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/apidoc"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/approval"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/audit"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/config"
@@ -38,6 +39,7 @@ import (
 
 // Deps are the shared core services handed to every module.
 type Deps struct {
+	APIDoc *apidoc.Registry
 	// DB is the PostgreSQL pool. Use store.InTx for transactions.
 	DB *pgxpool.Pool
 	// Cfg is the loaded server configuration (read-only).

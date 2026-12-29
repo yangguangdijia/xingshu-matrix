@@ -169,8 +169,7 @@ func (m *Module) declareFromAlert(ctx context.Context, a Alert, scheduleID int64
 		if cur, err := m.currentOncall(ctx, nil, scheduleID); err == nil {
 			best := 99
 			for _, w := range cur {
-				l, _ := w["layer"].(int)
-				u, _ := w["username"].(string)
+				l, u := w.Layer, w.Username
 				if u != "" && l < best {
 					best, assignee = l, u
 				}
