@@ -690,6 +690,7 @@ type Span struct {
 	DurationUs int64             `json:"duration_us"`
 	Error      bool              `json:"error"`
 	Tags       map[string]string `json:"tags"`
+	offline    offlineSpanMetadata
 }
 
 // Trace is a normalized full trace.
@@ -725,6 +726,7 @@ type jaegerTrace struct {
 		References    []struct {
 			RefType string `json:"refType"`
 			SpanID  string `json:"spanID"`
+			TraceID string `json:"traceID"`
 		} `json:"references"`
 		StartTime int64 `json:"startTime"`
 		Duration  int64 `json:"duration"`
@@ -752,14 +754,21 @@ func (jt *jaegerTrace) normalize() Trace {
 		// represented as Jaeger process tags, rather than span tags.
 		for _, tg := range jt.Processes[s.ProcessID].Tags {
 			sp.Tags[tg.Key] = fmt.Sprint(tg.Value)
+			sp.offline.setResourceTag(tg.Key, tg.Value)
 		}
+		sp.offline.invalidTime = s.StartTime <= 0 || s.Duration < 0
+		sp.offline.traceID = s.TraceID
 		for _, r := range s.References {
 			if r.RefType == "CHILD_OF" || sp.ParentID == "" {
 				sp.ParentID = r.SpanID
 			}
+			if r.RefType == "CHILD_OF" {
+				sp.offline.setParent(r.SpanID, r.TraceID)
+			}
 		}
 		for _, tg := range s.Tags {
 			value := fmt.Sprint(tg.Value)
+			sp.offline.checkSpanTag(tg.Key, value)
 			if prior, ok := sp.Tags[tg.Key]; ok && prior != value {
 				sp.Tags["__matrix_scope_conflict"] = "true"
 			}
@@ -1035,7 +1044,9 @@ func otlpID(s string) string {
 func parseOTLPTrace(id string, raw []byte) (*Trace, error) {
 	type otlpSpan struct {
 		SpanID            string     `json:"spanId"`
+		TraceID           string     `json:"traceId"`
 		ParentSpanID      string     `json:"parentSpanId"`
+		Kind              any        `json:"kind"`
 		Name              string     `json:"name"`
 		StartTimeUnixNano string     `json:"startTimeUnixNano"`
 		EndTimeUnixNano   string     `json:"endTimeUnixNano"`
@@ -1074,23 +1085,30 @@ func parseOTLPTrace(id string, raw []byte) (*Trace, error) {
 	for _, b := range batches {
 		svc := ""
 		resourceTags := map[string]string{}
+		var resourceMeta offlineSpanMetadata
 		for _, a := range b.Resource.Attributes {
 			resourceTags[a.Key] = attrVal(a.Value)
+			resourceMeta.setResourceTag(a.Key, a.Value["stringValue"])
 			if a.Key == "service.name" {
 				svc = attrVal(a.Value)
 			}
 		}
 		for _, sc := range append(b.ScopeSpans, b.InstrumentationLibrarySpans...) {
 			for _, s := range sc.Spans {
-				st, _ := strconv.ParseInt(s.StartTimeUnixNano, 10, 64)
-				en, _ := strconv.ParseInt(s.EndTimeUnixNano, 10, 64)
+				st, startErr := strconv.ParseInt(s.StartTimeUnixNano, 10, 64)
+				en, endErr := strconv.ParseInt(s.EndTimeUnixNano, 10, 64)
 				sp := Span{SpanID: otlpID(s.SpanID), ParentID: otlpID(s.ParentSpanID), Service: svc, Operation: s.Name,
 					Start: time.Unix(0, st).UTC(), DurationUs: (en - st) / 1000, Tags: map[string]string{}}
+				sp.offline = resourceMeta
+				sp.offline.kind, sp.offline.traceID = fmt.Sprint(s.Kind), otlpID(s.TraceID)
+				sp.offline.invalidTime = startErr != nil || endErr != nil || st <= 0 || en < st
+				sp.offline.setParent(sp.ParentID, "")
 				for k, v := range resourceTags {
 					sp.Tags[k] = v
 				}
 				for _, a := range s.Attributes {
 					value := attrVal(a.Value)
+					sp.offline.checkSpanTag(a.Key, value)
 					if prior, ok := sp.Tags[a.Key]; ok && prior != value {
 						sp.Tags["__matrix_scope_conflict"] = "true"
 					}

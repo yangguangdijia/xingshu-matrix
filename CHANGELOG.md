@@ -15,6 +15,8 @@
 - 新增合成 Kubernetes 快照与增量适配：按环境、集群和命名空间保存观测，拒绝乱序代次；新对象进入草稿，已确认对象之间可生成归属、承载、暴露和声明依赖关系。完整快照两次缺失才可能产生下线提案，需人工确认；部分、增量、失败或未扫描不会使资产失效。
 - 新增合成 Prometheus targets 对账：优先按 Kubernetes 身份匹配，无身份时按 IP 唯一匹配已确认资源；识别指定数据库 exporter 并生成待确认草稿。同一来源的监控关系仅在可解析的完整快照两次缺失后清理。合成来源默认未接线，不访问实际 Kubernetes 或 Prometheus，也不提供 WATCH、探测或 UI。新增迁移 `0005_discovery_reconciliation`，本批未执行迁移。
 
+- 新增离线链路样本投影，复用仓库的 Jaeger trace detail 与 Tempo/OTLP JSON 解码，不新增外部源接入。先按租户、环境、集群和命名空间过滤，再按 trace/span 去重，剔除投影字段冲突；服务和边的 RED 只统计可见服务端 span，跨服务边要求直接、可见的 client→server 配对。CMDB 只返回显式映射的 `depends_on` 候选边，不写已确认资产或关系。不提供全量 RED、采集器接线、HTTP 入口或 UI。
+
 ## v1.34.1（预览）— 2026-12-17
 
 - 前端基础样式与脚本统一改用 `xs-` 前缀命名：`xs-ui.css`、`xs-ui.js`、`xs-charts.css`、`xs-charts.js`、`xs-hero.css`；图表辅助函数改为 `window.XSCharts`。主题偏好的本地存储键改为 `xs-theme`，升级后浏览器会恢复默认主题一次。
