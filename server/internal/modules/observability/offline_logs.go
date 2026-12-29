@@ -27,7 +27,8 @@ var (
 )
 
 // OfflineLogAccess is one trusted, previously authorized synthetic source binding.
-// It is not populated from a request or from log labels.
+// It is not populated from a request or from log labels. Resources are trusted
+// CMDB records available to the caller, not a grant to their namespaces.
 type OfflineLogAccess struct {
 	Tenant, SourceID, Environment string
 	ClusterID                     int64
@@ -75,13 +76,13 @@ func PlanOfflineLogs(access OfflineLogAccess, req OfflineLogRequest) (OfflineLog
 		return OfflineLogPlan{}, errOfflineLogScope
 	}
 	switch access.Backend {
-	case "loki":
+	case "loki", "victorialogs":
 		if access.Index != "" {
-			return OfflineLogPlan{}, errors.New("Loki does not accept an index")
+			return OfflineLogPlan{}, errors.New("offline stream backend does not accept an index")
 		}
-	case "elasticsearch":
+	case "elasticsearch", "opensearch":
 		if !logFixtureIndex.MatchString(access.Index) {
-			return OfflineLogPlan{}, errors.New("offline Elasticsearch requires one concrete synthetic index")
+			return OfflineLogPlan{}, errors.New("offline search backend requires one concrete synthetic index")
 		}
 	default:
 		return OfflineLogPlan{}, ErrOfflineLogUnsupported
@@ -151,25 +152,35 @@ func (p OfflineLogPlan) Parameters() (OfflineLogParameters, error) {
 	params := OfflineLogParameters{Engine: p.backend, SourceID: p.sourceID, Namespace: p.namespace, ResourceUID: p.resourceUID}
 	switch p.backend {
 	case "loki":
-		selector := "{"
-		for i, field := range p.fields() {
-			if i > 0 {
-				selector += ","
-			}
-			selector += field.key + "=" + strconv.Quote(field.value)
-		}
 		params.Method, params.Path = "GET", "/loki/api/v1/query_range"
 		params.Params = url.Values{
-			"query": {selector + "}"}, "start": {strconv.FormatInt(p.from.UnixNano(), 10)},
+			"query": {p.streamSelector()}, "start": {strconv.FormatInt(p.from.UnixNano(), 10)},
 			"end": {strconv.FormatInt(p.to.UnixNano(), 10)}, "limit": {strconv.Itoa(p.limit)}, "direction": {"backward"},
 		}
-	case "elasticsearch":
+	case "victorialogs":
+		params.Method, params.Path = "GET", "/select/logsql/query"
+		params.Params = url.Values{
+			"query": {p.streamSelector()}, "start": {p.from.Format(time.RFC3339Nano)}, "end": {p.to.Format(time.RFC3339Nano)},
+			"limit": {strconv.Itoa(p.limit)},
+		}
+	case "elasticsearch", "opensearch":
 		params.Method, params.Path = "POST", "/"+p.index+"/_search"
 		params.Body = p.searchBody()
 	default:
 		return OfflineLogParameters{}, ErrOfflineLogUnsupported
 	}
 	return params, nil
+}
+
+func (p OfflineLogPlan) streamSelector() string {
+	selector := "{"
+	for i, field := range p.fields() {
+		if i > 0 {
+			selector += ","
+		}
+		selector += field.key + "=" + strconv.Quote(field.value)
+	}
+	return selector + "}"
 }
 
 func (p OfflineLogPlan) searchBody() map[string]any {
@@ -190,18 +201,9 @@ func (p OfflineLogPlan) searchBody() map[string]any {
 // Project returns a bounded, newest-first slice of visible synthetic rows.
 // It never derives totals or ordering from rows outside the selected scope.
 func (p OfflineLogPlan) Project(fixtures []OfflineLogFixture) ([]LogRow, error) {
-	if p.limit == 0 {
-		return nil, errOfflineLogScope
-	}
-	visible := make([]int, 0, min(len(fixtures), p.limit))
-	for i, row := range fixtures {
-		if !p.visible(row) {
-			continue
-		}
-		if len(visible) >= maxVisibleLogFixtures {
-			return nil, errors.New("too many visible synthetic log fixtures")
-		}
-		visible = append(visible, i)
+	visible, err := p.visibleIndices(fixtures)
+	if err != nil {
+		return nil, err
 	}
 	slices.SortStableFunc(visible, func(i, j int) int {
 		return fixtures[j].Timestamp.Compare(fixtures[i].Timestamp)
@@ -215,6 +217,23 @@ func (p OfflineLogPlan) Project(fixtures []OfflineLogFixture) ([]LogRow, error) 
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func (p OfflineLogPlan) visibleIndices(fixtures []OfflineLogFixture) ([]int, error) {
+	if p.limit == 0 {
+		return nil, errOfflineLogScope
+	}
+	visible := make([]int, 0, min(len(fixtures), p.limit))
+	for i, row := range fixtures {
+		if !p.visible(row) {
+			continue
+		}
+		if len(visible) >= maxVisibleLogFixtures {
+			return nil, errors.New("too many visible synthetic log fixtures")
+		}
+		visible = append(visible, i)
+	}
+	return visible, nil
 }
 
 func (p OfflineLogPlan) visible(row OfflineLogFixture) bool {
