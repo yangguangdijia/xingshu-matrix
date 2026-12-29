@@ -7,6 +7,11 @@
 
 ---
 
+## 未发布
+
+- 可观测：新增独立的合成事故后端。按当前可信授权处理分级、角色和生命周期，状态变更与时间线原子落库；提供单事故有界续读、逐项关联，以及按已知里程碑复算恢复耗时。无 IM 也能通过内部入口处理，不改现有 HTTP 路径或安全调查。
+- 数据库：新增 observability 迁移 `0016_scoped_incidents`、`0017_scoped_incident_references`；不回填旧故障记录。
+
 ## v1.34.1（预览）— 2026-12-17
 
 - 前端基础样式与脚本统一改用 `xs-` 前缀命名：`xs-ui.css`、`xs-ui.js`、`xs-charts.css`、`xs-charts.js`、`xs-hero.css`；图表辅助函数改为 `window.XSCharts`。主题偏好的本地存储键改为 `xs-theme`，升级后浏览器会恢复默认主题一次。
