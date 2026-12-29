@@ -18,6 +18,7 @@ type OfflineMetadata struct {
 	Subject      *string
 	Target       *Target
 	ResponseCode *int
+	Observation  ObservationAnnotation
 }
 
 // ClassifyOffline uses the same admission rules, without serializing typed

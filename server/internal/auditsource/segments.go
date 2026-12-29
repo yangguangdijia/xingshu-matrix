@@ -141,7 +141,14 @@ func importOffline(ctx context.Context, tx pgx.Tx, s sourceState, seg OfflineSeg
 		if err != nil {
 			return IntakeCounts{}, err
 		}
-		if err = applyClassified(ctx, tx, s, record, status, c, &counts); err != nil {
+		annotation := auditmetadata.ObservationAnnotation{}
+		if s.Fields.ObservationAnnotations {
+			annotation = row.Observation
+			if !annotation.Valid() {
+				return IntakeCounts{}, ErrInvalid
+			}
+		}
+		if err = applyClassified(ctx, tx, s, record, status, c, &counts, annotation); err != nil {
 			return IntakeCounts{}, err
 		}
 	}
