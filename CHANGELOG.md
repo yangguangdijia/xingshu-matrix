@@ -7,6 +7,17 @@
 
 ---
 
+## Unreleased（未发布）
+
+### 新增与变更
+
+- 复用现有 OpenAPI 生成器，补充已声明操作的请求和响应 schema、稳定性标记与弃用元数据。认证后可用 `GET /api/v1/openapi.json?view=stable` 单独导出稳定快照；本次未宣布任何现有操作退役。
+- 新增 `matrix-contract` 离线比较工具及 Go/Python 只读客户端基础。比较范围限 Matrix 快照中明确标为 `stable` 的操作；beta、internal 与未声明的行为不在承诺范围内。客户端尚未作为 SDK 发布。
+
+### 修复
+
+- 挂载已有生成器的 `/api/v1/openapi.json` 入口；该入口此前未接入服务路由。沿用现有认证和权限控制。
+
 ## v1.34.1（预览）— 2026-12-17
 
 - 前端基础样式与脚本统一改用 `xs-` 前缀命名：`xs-ui.css`、`xs-ui.js`、`xs-charts.css`、`xs-charts.js`、`xs-hero.css`；图表辅助函数改为 `window.XSCharts`。主题偏好的本地存储键改为 `xs-theme`，升级后浏览器会恢复默认主题一次。
