@@ -8,10 +8,7 @@ import (
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/rbac"
 )
 
-const (
-	offlineClusterChangeTicketType = "cluster.change"
-	offlineApprovalAudit           = "approval"
-)
+const offlineClusterChangeTicketType = "cluster.change"
 
 // OfflineChangeIntent identifies a synthetic operation, not an execution
 // payload. The operation revision binds the intended parameters as a unit.
@@ -67,10 +64,10 @@ type OfflineChangeRegistration struct {
 // OfflineChangeAudit is a simulated acknowledgement from a trusted audit
 // fixture. A queued or failed entry is not an acknowledgement.
 type OfflineChangeAudit struct {
-	ReceiptID, PolicyRevision, Phase, RegistrationID string
-	TicketID, ActorID                                int64
-	RecordedAt                                       time.Time
-	Persisted                                        bool
+	ReceiptID, ApprovalReceiptID, PolicyRevision, Phase, RegistrationID string
+	TicketID, ActorID                                                   int64
+	RecordedAt                                                          time.Time
+	Persisted                                                           bool
 }
 
 // OfflineChangeApproval is a value snapshot, not an authorization token. It
@@ -100,10 +97,13 @@ var (
 // CaptureOfflineChangeApproval evaluates an explicit Matrix review at the
 // pending-ticket boundary without persisting a decision or invoking a handler.
 func CaptureOfflineChangeApproval(ticket Ticket, intent OfflineChangeIntent, facts OfflineChangeFacts, now time.Time) (OfflineChangeApproval, error) {
-	if ticket.Status != StatusPending || ticket.ApproverID != nil || ticket.DecidedAt != nil {
+	if ticket.Status != StatusPending || ticket.ApproverID != nil || ticket.DecidedAt != nil || ticket.ExecutedAt != nil {
 		return OfflineChangeApproval{}, errOfflineChangeIdentity
 	}
-	snapshot, err := captureOfflineChangeFacts(ticket, intent, facts, now, offlineApprovalAudit, facts.Reviewer.Principal)
+	if facts.Audit.ApprovalReceiptID != "" {
+		return OfflineChangeApproval{}, errOfflineChangeAudit
+	}
+	snapshot, err := captureOfflineChangeFacts(ticket, intent, facts, now, OfflineChangeAuditApproval, facts.Reviewer.Principal)
 	if err != nil {
 		return OfflineChangeApproval{}, err
 	}
