@@ -85,7 +85,7 @@ func RegisterRoutes(r gin.IRoutes, d Deps) {
 		if !ok {
 			return
 		}
-		w, err := svc.GetWorkspace(c.Request.Context(), id)
+		w, err := svc.VisibleWorkspace(c.Request.Context(), rbac.PrincipalFrom(c), id)
 		if err != nil {
 			httpx.Fail(c, err)
 			return
@@ -223,7 +223,7 @@ func RegisterRoutes(r gin.IRoutes, d Deps) {
 		if !ok {
 			return
 		}
-		items, err := svc.ListProjects(c.Request.Context(), id)
+		items, err := svc.VisibleProjects(c.Request.Context(), rbac.PrincipalFrom(c), id)
 		if err != nil {
 			httpx.Fail(c, err)
 			return

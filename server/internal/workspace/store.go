@@ -56,11 +56,12 @@ func likePattern(s string) string {
 
 // ---------------------------------------------------------------- workspaces
 
-const wsSelect = `SELECT w.id, w.name, w.description, w.manager_id, COALESCE(u.username, ''),
+const wsProjectCount = `(SELECT count(*) FROM workspace_projects p WHERE p.workspace_id = w.id)`
+const wsSelect = wsSelectPrefix + wsProjectCount + wsSelectSuffix
+const wsSelectPrefix = `SELECT w.id, w.name, w.description, w.manager_id, COALESCE(u.username, ''),
 	w.cpu_limit_milli, w.memory_limit_bytes,
-	(SELECT count(*) FROM workspace_members m WHERE m.workspace_id = w.id),
-	(SELECT count(*) FROM workspace_projects p WHERE p.workspace_id = w.id),
-	w.created_by, w.created_at, w.updated_at
+	(SELECT count(*) FROM workspace_members m WHERE m.workspace_id = w.id), `
+const wsSelectSuffix = `, w.created_by, w.created_at, w.updated_at
 	FROM workspaces w LEFT JOIN users u ON u.id = w.manager_id`
 
 func scanWorkspace(row pgx.Row) (*Workspace, error) {
@@ -90,8 +91,13 @@ func (s *PgStore) ListWorkspaces(ctx context.Context, f WorkspaceFilter, limit, 
 	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM workspaces w WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
+	selection, projectArgs, err := s.projectedWorkspaceSelect(ctx, f.projectScope, len(args)+1)
+	if err != nil {
+		return nil, 0, err
+	}
+	args = append(args, projectArgs...)
 	args = append(args, limit, offset)
-	rows, err := s.DB.Query(ctx, wsSelect+` WHERE `+cond+
+	rows, err := s.DB.Query(ctx, selection+` WHERE `+cond+
 		fmt.Sprintf(` ORDER BY lower(w.name), w.id LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
 	if err != nil {
 		return nil, 0, err
@@ -355,10 +361,12 @@ func (s *PgStore) projectSelect(ctx context.Context) (string, error) {
 		return `SELECT p.id, p.workspace_id, p.cluster_id, '', '', FALSE, p.namespace, p.created_by, p.created_at
 			FROM workspace_projects p`, nil
 	}
-	return `SELECT p.id, p.workspace_id, p.cluster_id, COALESCE(c.name, ''), COALESCE(c.env, ''), c.id IS NOT NULL,
-		p.namespace, p.created_by, p.created_at
-		FROM workspace_projects p LEFT JOIN cluster_clusters c ON c.id = p.cluster_id`, nil
+	return projectSelectWithCluster, nil
 }
+
+const projectSelectWithCluster = `SELECT p.id, p.workspace_id, p.cluster_id, COALESCE(c.name, ''), COALESCE(c.env, ''), c.id IS NOT NULL,
+	p.namespace, p.created_by, p.created_at
+	FROM workspace_projects p LEFT JOIN cluster_clusters c ON c.id = p.cluster_id`
 
 func scanProject(row pgx.Row) (*Project, error) {
 	var p Project
@@ -387,7 +395,11 @@ func (s *PgStore) ListProjects(ctx context.Context, wsID int64) ([]Project, erro
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.Query(ctx, q+` WHERE p.workspace_id = $1 ORDER BY p.cluster_id, p.namespace`, wsID)
+	return s.queryProjects(ctx, q+` WHERE p.workspace_id = $1 ORDER BY p.cluster_id, p.namespace`, wsID)
+}
+
+func (s *PgStore) queryProjects(ctx context.Context, query string, args ...any) ([]Project, error) {
+	rows, err := s.DB.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

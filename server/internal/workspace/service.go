@@ -164,8 +164,9 @@ func (f *FlexString) UnmarshalJSON(b []byte) error {
 
 // WorkspaceFilter narrows GET /workspaces. IDs nil means every workspace.
 type WorkspaceFilter struct {
-	Keyword string
-	IDs     []int64
+	Keyword      string
+	IDs          []int64
+	projectScope *rbac.WorkspaceProjectScope
 }
 
 // BindingFilter narrows GET /role-bindings.
@@ -532,7 +533,21 @@ func (s *Service) ListWorkspaces(ctx context.Context, p *rbac.Principal, keyword
 	if f.IDs != nil && len(f.IDs) == 0 {
 		return []Workspace{}, 0, nil
 	}
-	return s.Store.ListWorkspaces(ctx, f, limit, offset)
+	projectScope := rbac.ProjectReadScope(p)
+	f.projectScope = &projectScope
+	if _, ok := s.Store.(*PgStore); ok {
+		return s.Store.ListWorkspaces(ctx, f, limit, offset)
+	}
+	items, total, err := s.Store.ListWorkspaces(ctx, f, limit, offset)
+	if err != nil || projectScope.Unrestricted() {
+		return items, total, err
+	}
+	for i := range items {
+		if err := s.projectWorkspaceCount(ctx, projectScope, &items[i]); err != nil {
+			return nil, 0, err
+		}
+	}
+	return items, total, nil
 }
 
 // VisibleWorkspaceIDs returns nil when p sees every workspace, otherwise the
