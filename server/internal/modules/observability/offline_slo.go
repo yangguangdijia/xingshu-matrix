@@ -185,6 +185,8 @@ func (e OfflineSLOEvaluation) BurnRules() []OfflineSLOBurnEvaluation {
 			state = "clear"
 			allowed := uint64(offlineSLOObjectiveScale - e.definition.ObjectivePPM)
 			above := func(c offlineSLOCounts) bool {
+				// Compare before rounding the displayed rate. The bucket cap and
+				// fixed rule windows bound both products to uint64.
 				return (c.total-c.good)*10*offlineSLOObjectiveScale > rule.ThresholdTenths*allowed*c.total
 			}
 			if above(sc) && above(lc) {
