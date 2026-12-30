@@ -82,7 +82,7 @@ func (l OfflineActionLedger) RecordAttempt(attempt OfflineActionAttempt, now tim
 
 func (l OfflineActionLedger) Reconcile(o OfflineActionObservation, now time.Time) (OfflineActionLedger, error) {
 	if l.attempt.ID == "" || o.Action != l.identity || o.AttemptID != l.attempt.ID || len(l.observations) >= maxOfflineActionObservations ||
-		!validOfflineChangeValue(o.ID) || !validOfflineChangeValue(o.AuditReceiptID) || !o.AuditPersisted ||
+		!validOfflineChangeValue(o.ID) || !validOfflineChangeValue(o.AuditReceiptID) || o.AuditReceiptID == l.identity.ApprovalRevision || !o.AuditPersisted ||
 		o.ObservedAt.Before(l.attempt.StartedAt) || o.ObservedAt.After(now) {
 		return l, errOfflineActionFact
 	}
