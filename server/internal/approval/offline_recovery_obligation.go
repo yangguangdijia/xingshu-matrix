@@ -101,12 +101,16 @@ func (o OfflineRecoveryObligation) View(now time.Time, auditAvailable bool) (Off
 	if r.ID == "" || now.Before(r.RegisteredAt) || (hasLast && now.Before(last.ObservedAt)) {
 		return OfflineRecoveryView{}, errOfflineRecoveryFact
 	}
-	view := OfflineRecoveryView{RegistrationID: r.ID, OwnerID: r.OwnerID, DueAt: r.DueAt,
-		Status: OfflineRecoveryPending, Overdue: !now.Before(r.DueAt)}
-	if hasLast {
-		view.Status, view.LastOutcome = last.Outcome, last.Outcome
-		if last.Outcome == OfflineRecoveryVerified {
-			view.Overdue = !last.ObservedAt.Before(r.DueAt)
+	return offlineRecoveryView(r.ID, r.OwnerID, r.DueAt, last.Outcome, last.ObservedAt, now, auditAvailable), nil
+}
+
+func offlineRecoveryView(id string, ownerID int64, dueAt time.Time, outcome string, observedAt, now time.Time, auditAvailable bool) OfflineRecoveryView {
+	view := OfflineRecoveryView{RegistrationID: id, OwnerID: ownerID, DueAt: dueAt,
+		Status: OfflineRecoveryPending, Overdue: !now.Before(dueAt)}
+	if outcome != "" {
+		view.Status, view.LastOutcome = outcome, outcome
+		if outcome == OfflineRecoveryVerified {
+			view.Overdue = !observedAt.Before(dueAt)
 			if view.Overdue {
 				view.Status = OfflineRecoveryVerifiedLate
 			}
@@ -114,10 +118,10 @@ func (o OfflineRecoveryObligation) View(now time.Time, auditAvailable bool) (Off
 	}
 	if !auditAvailable {
 		view.Status = OfflineRecoveryAuditUnavailable
-	} else if !hasLast && view.Overdue {
+	} else if outcome == "" && view.Overdue {
 		view.Status = OfflineRecoveryOverdue
 	}
-	return view, nil
+	return view
 }
 
 func (o OfflineRecoveryObligation) latest() (OfflineRecoveryObservation, bool) {

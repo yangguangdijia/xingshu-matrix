@@ -48,6 +48,10 @@ type OfflineExercise struct {
 	registeredAt, preflightAt time.Time
 	preflight                 OfflineExercisePreflight
 	preflightUntil            time.Time
+	stopped                   bool
+	recovery                  OfflineExerciseEvent
+	recoveryCount             int
+	events                    []OfflineExerciseEvent
 }
 
 func RegisterOfflineExercise(r OfflineExerciseRegistration, access OfflineExerciseAccess, now time.Time) (OfflineExercise, error) {
