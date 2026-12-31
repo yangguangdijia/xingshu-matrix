@@ -208,6 +208,7 @@ docker build -f Dockerfile.cluster-agent --build-arg VERSION=v1.34.1 \
 此功能仅在开发分支，未包含在本页标注的发布版本中。
 
 - 已认证调用者可用 `GET /api/v1/openapi.json` 获取完整 OpenAPI 3.0 JSON，或加 `?envelope=1` 获取平台信封。用于比较或客户端的文件，请从 `GET /api/v1/openapi.json?view=stable` 导出并保存为本地 JSON。导出不会改变接口的认证、权限或数据范围。
+- [普通运维资产离线契约 v1.0](docs/api/warden.md) 只提供合成资产键、精确只读授权绑定、覆盖和失效语义；不新增在线路由、服务身份、同步或执行。跨仓运行兼容未验证。
 - 从 `server/` 目录运行 `go run ./cmd/matrix-contract compare <基线快照.json> <候选快照.json>`。命令仅读本地文件，输出 JSON。独立可执行文件返回 `0`（兼容）、`1`（破坏性变化）、`2`（输入或执行错误）。比较范围仅限稳定快照中的已声明契约，不代替业务行为验证。
 - Go 源码入口为 [`server/pkg/matrixclient`](server/pkg/matrixclient/client.go)：调用 `matrixclient.New(baseURL, token, snapshot, nil)` 创建客户端，再用 `Get` 按 `operationId` 读取数据。Python 源码入口为 [`sdk/python/matrixclient`](sdk/python/matrixclient/__init__.py)：将 `sdk/python` 加入 `PYTHONPATH`，调用 `matrixclient.Client(base_url, token, snapshot)`，再用 `client.get("getClusters")`。两者都接收同一份本地快照；基地址应为平台地址，可带反代前缀，不带 `/api/v1`。
 
