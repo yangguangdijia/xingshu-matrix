@@ -31,17 +31,18 @@ type IncidentScope struct {
 type IncidentOperation string
 
 const (
-	IncidentDeclare       IncidentOperation = "declare"
-	IncidentRead          IncidentOperation = "read"
-	IncidentAssign        IncidentOperation = "assign"
-	IncidentClassify      IncidentOperation = "classify"
-	IncidentAcknowledge   IncidentOperation = "acknowledge"
-	IncidentMitigate      IncidentOperation = "mitigate"
-	IncidentResolve       IncidentOperation = "resolve"
-	IncidentClose         IncidentOperation = "close"
-	IncidentNote          IncidentOperation = "note"
-	IncidentLink          IncidentOperation = "link"
-	IncidentReadReference IncidentOperation = "read_reference"
+	IncidentDeclare         IncidentOperation = "declare"
+	IncidentRead            IncidentOperation = "read"
+	IncidentAssign          IncidentOperation = "assign"
+	IncidentClassify        IncidentOperation = "classify"
+	IncidentAcknowledge     IncidentOperation = "acknowledge"
+	IncidentMitigate        IncidentOperation = "mitigate"
+	IncidentResolve         IncidentOperation = "resolve"
+	IncidentClose           IncidentOperation = "close"
+	IncidentNote            IncidentOperation = "note"
+	IncidentLink            IncidentOperation = "link"
+	IncidentReadReference   IncidentOperation = "read_reference"
+	IncidentPostmortemOwner IncidentOperation = "postmortem_owner"
 )
 
 type IncidentAccess struct {
@@ -83,8 +84,15 @@ func NewScopedIncidents(db store.DB, authorize IncidentAuthorizer) (*ScopedIncid
 }
 
 func (s *ScopedIncidents) grant(ctx context.Context, a IncidentAccess) (IncidentGrant, error) {
+	if s == nil || s.db == nil {
+		return IncidentGrant{}, ErrScopedIncidentDenied
+	}
+	return authorizeScopedIncident(ctx, s.authorize, a)
+}
+
+func authorizeScopedIncident(ctx context.Context, authorize IncidentAuthorizer, a IncidentAccess) (IncidentGrant, error) {
 	p := rbac.FromContext(ctx)
-	if s == nil || s.db == nil || s.authorize == nil || ctx.Err() != nil || p == nil || p.UserID <= 0 ||
+	if authorize == nil || ctx.Err() != nil || p == nil || p.UserID <= 0 ||
 		a.Scope.TenantID == uuid.Nil || a.Scope.ClusterID <= 0 || strings.TrimSpace(a.Scope.Environment) == "" ||
 		!validIntakeText(a.Scope.Environment, 128) || !rbac.ValidNamespace(a.Scope.Namespace) || a.IncidentID == uuid.Nil || !p.CanEnv(a.Scope.Environment) {
 		return IncidentGrant{}, ErrScopedIncidentDenied
@@ -96,7 +104,7 @@ func (s *ScopedIncidents) grant(ctx context.Context, a IncidentAccess) (Incident
 	if !p.Can(perm) || !p.CanCluster(a.Scope.ClusterID) || !p.CanNamespace(a.Scope.ClusterID, a.Scope.Namespace) {
 		return IncidentGrant{}, ErrScopedIncidentDenied
 	}
-	g, err := s.authorize(ctx, p, a)
+	g, err := authorize(ctx, p, a)
 	if err != nil || ctx.Err() != nil || g.SubjectID != p.UserID || g.Version == uuid.Nil || !g.Synthetic || !g.Ordinary {
 		return IncidentGrant{}, ErrScopedIncidentDenied
 	}
