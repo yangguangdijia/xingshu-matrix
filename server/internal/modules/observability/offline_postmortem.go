@@ -43,11 +43,12 @@ type OfflinePostmortemMatch struct {
 // OfflinePostmortem is an in-memory preview. It does not publish a review or
 // mutate the underlying incident. Capture and every projection recheck grants.
 type OfflinePostmortem struct {
-	snapshot   OfflinePostmortemSnapshot
-	alertName  string
-	authorID   int64
-	capturedAt time.Time
-	opinions   []OfflinePostmortemOpinion
+	snapshot     OfflinePostmortemSnapshot
+	alertName    string
+	authorID     int64
+	capturedAt   time.Time
+	opinions     []OfflinePostmortemOpinion
+	improvements []OfflineImprovement
 }
 
 func CaptureOfflinePostmortem(ctx context.Context, authorize IncidentAuthorizer, in OfflinePostmortemInput, at time.Time) (OfflinePostmortem, error) {
@@ -82,12 +83,18 @@ func CaptureOfflinePostmortem(ctx context.Context, authorize IncidentAuthorizer,
 }
 
 func (p OfflinePostmortem) Preview(ctx context.Context, authorize IncidentAuthorizer) (OfflinePostmortemSnapshot, []OfflinePostmortemOpinion, error) {
-	if _, err := authorizeScopedIncident(ctx, authorize, p.access(IncidentRead)); err != nil {
+	a := p.access(IncidentRead)
+	g, err := authorizeScopedIncident(ctx, authorize, a)
+	if err != nil {
 		return OfflinePostmortemSnapshot{}, nil, err
 	}
 	snapshot := p.snapshot
 	snapshot.Milestones = clonePostmortemMilestones(snapshot.Milestones)
-	return snapshot, slices.Clone(p.opinions), nil
+	opinions := slices.Clone(p.opinions)
+	if current, err := authorizeScopedIncident(ctx, authorize, a); err != nil || current != g {
+		return OfflinePostmortemSnapshot{}, nil, ErrScopedIncidentDenied
+	}
+	return snapshot, opinions, nil
 }
 
 func (p OfflinePostmortem) RecordOpinion(ctx context.Context, authorize IncidentAuthorizer, expectedVersion int64, decision, reason string, at time.Time) (OfflinePostmortem, error) {

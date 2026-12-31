@@ -31,17 +31,18 @@ type IncidentScope struct {
 type IncidentOperation string
 
 const (
-	IncidentDeclare       IncidentOperation = "declare"
-	IncidentRead          IncidentOperation = "read"
-	IncidentAssign        IncidentOperation = "assign"
-	IncidentClassify      IncidentOperation = "classify"
-	IncidentAcknowledge   IncidentOperation = "acknowledge"
-	IncidentMitigate      IncidentOperation = "mitigate"
-	IncidentResolve       IncidentOperation = "resolve"
-	IncidentClose         IncidentOperation = "close"
-	IncidentNote          IncidentOperation = "note"
-	IncidentLink          IncidentOperation = "link"
-	IncidentReadReference IncidentOperation = "read_reference"
+	IncidentDeclare         IncidentOperation = "declare"
+	IncidentRead            IncidentOperation = "read"
+	IncidentAssign          IncidentOperation = "assign"
+	IncidentClassify        IncidentOperation = "classify"
+	IncidentAcknowledge     IncidentOperation = "acknowledge"
+	IncidentMitigate        IncidentOperation = "mitigate"
+	IncidentResolve         IncidentOperation = "resolve"
+	IncidentClose           IncidentOperation = "close"
+	IncidentNote            IncidentOperation = "note"
+	IncidentLink            IncidentOperation = "link"
+	IncidentReadReference   IncidentOperation = "read_reference"
+	IncidentPostmortemOwner IncidentOperation = "postmortem_owner"
 )
 
 type IncidentAccess struct {
