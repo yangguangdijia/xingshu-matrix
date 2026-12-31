@@ -1,0 +1,48 @@
+openapi: 3.0.3
+info:
+  title: Matrix and Warden synthetic ordinary asset payload
+  version: '1.0.0'
+  description: Offline payload schema only. No HTTP operation or authentication is specified.
+paths: {}
+components:
+  schemas:
+    OpaqueID:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+    Scope:
+      type: object
+      required: [tenant, space, environment, partition]
+      properties:
+        tenant: { $ref: '#/components/schemas/OpaqueID' }
+        space: { $ref: '#/components/schemas/OpaqueID' }
+        environment: { $ref: '#/components/schemas/OpaqueID' }
+        partition: { $ref: '#/components/schemas/OpaqueID' }
+    Reader:
+      type: object
+      required: [service_id, grant_revision]
+      properties:
+        service_id: { $ref: '#/components/schemas/OpaqueID' }
+        grant_revision: { $ref: '#/components/schemas/OpaqueID' }
+    Asset:
+      type: object
+      required: [key, kind]
+      properties:
+        key: { $ref: '#/components/schemas/OpaqueID' }
+        kind:
+          type: string
+          enum: [cluster, namespace, workload, service, host]
+    Snapshot:
+      type: object
+      required: [major, minor, scope, reader, observed_at, expires_at, coverage, assets]
+      properties:
+        major: { type: integer, enum: [1] }
+        minor: { type: integer, minimum: 0 }
+        scope: { $ref: '#/components/schemas/Scope' }
+        reader: { $ref: '#/components/schemas/Reader' }
+        observed_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        coverage: { type: string, enum: [complete, partial] }
+        assets:
+          type: array
+          maxItems: 512
+          items: { $ref: '#/components/schemas/Asset' }
