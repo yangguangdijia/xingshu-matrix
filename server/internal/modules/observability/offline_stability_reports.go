@@ -20,20 +20,27 @@ var errOfflineReport = errors.New("invalid or unavailable synthetic report input
 // OfflineReportScope is an exact reporting partition, not a wildcard. Space
 // and business-system membership must be resolved before creating summaries.
 type OfflineReportScope struct {
-	Tenant, Environment, Namespace, BusinessSystem string
-	SpaceID, ClusterID                             int64
+	Tenant         string `json:"tenant"`
+	Environment    string `json:"environment"`
+	Namespace      string `json:"namespace"`
+	BusinessSystem string `json:"business_system"`
+	SpaceID        int64  `json:"space_id"`
+	ClusterID      int64  `json:"cluster_id"`
 }
 
 type OfflineReportWindow struct {
-	Scope      OfflineReportScope
-	Start, End time.Time // half-open, UTC-aligned boundaries compatible with SLO buckets
+	Scope OfflineReportScope `json:"scope"`
+	// The half-open window uses UTC-aligned boundaries compatible with SLO buckets.
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
 }
 
 // OfflineReportGrant comes from trusted authorization, not fixture metadata or
 // a filter supplied by the report reader. Kinds are independently granted.
 type OfflineReportGrant struct {
-	Scope OfflineReportScope
-	Kinds []string
+	Scope       OfflineReportScope
+	Kinds       []string
+	AllowExport bool
 }
 
 // OfflineReportCoverage is trusted source completeness for an exact window and
@@ -64,9 +71,13 @@ type OfflineSLOReportInput struct {
 }
 
 type OfflineReportInput struct {
-	Coverage  []OfflineReportCoverage
-	Incidents []OfflineIncidentSummary
-	SLOs      []OfflineSLOReportInput
+	Coverage    []OfflineReportCoverage
+	Incidents   []OfflineIncidentSummary
+	SLOs        []OfflineSLOReportInput
+	Alerts      []OfflineAlertSummary
+	Changes     []OfflineChangeSummary
+	Oncall      []OfflineOncallSummary
+	Inspections []OfflineInspectionSummary
 }
 
 type OfflineReportMeasure struct {
@@ -95,10 +106,14 @@ type OfflineSLODataset struct {
 }
 
 type OfflineReportDataset struct {
-	Window        OfflineReportWindow      `json:"window"`
-	SyntheticOnly bool                     `json:"synthetic_only"`
-	Stability     *OfflineStabilityDataset `json:"stability,omitempty"`
-	SLO           *OfflineSLODataset       `json:"slo,omitempty"`
+	Window        OfflineReportWindow       `json:"window"`
+	SyntheticOnly bool                      `json:"synthetic_only"`
+	Stability     *OfflineStabilityDataset  `json:"stability,omitempty"`
+	SLO           *OfflineSLODataset        `json:"slo,omitempty"`
+	Alerts        *OfflineAlertDataset      `json:"alerts,omitempty"`
+	Changes       *OfflineChangeDataset     `json:"changes,omitempty"`
+	Oncall        *OfflineOncallDataset     `json:"oncall,omitempty"`
+	Inspection    *OfflineInspectionDataset `json:"inspection,omitempty"`
 }
 
 // BuildOfflineReportDataset filters on trusted scope and kind before counting,
@@ -132,6 +147,30 @@ func BuildOfflineReportDataset(grant OfflineReportGrant, window OfflineReportWin
 			return OfflineReportDataset{}, err
 		}
 	}
+	if allowed[OfflineReportAlerts] {
+		out.Alerts, err = buildOfflineAlertDataset(window, coverage[OfflineReportAlerts], input.Alerts)
+		if err != nil {
+			return OfflineReportDataset{}, err
+		}
+	}
+	if allowed[OfflineReportChanges] {
+		out.Changes, err = buildOfflineChangeDataset(window, coverage[OfflineReportChanges], input.Changes)
+		if err != nil {
+			return OfflineReportDataset{}, err
+		}
+	}
+	if allowed[OfflineReportOncall] {
+		out.Oncall, err = buildOfflineOncallDataset(window, coverage[OfflineReportOncall], input.Oncall)
+		if err != nil {
+			return OfflineReportDataset{}, err
+		}
+	}
+	if allowed[OfflineReportInspection] {
+		out.Inspection, err = buildOfflineInspectionDataset(window, coverage[OfflineReportInspection], input.Inspections)
+		if err != nil {
+			return OfflineReportDataset{}, err
+		}
+	}
 	return out, nil
 }
 
@@ -145,7 +184,7 @@ func offlineReportKinds(grant OfflineReportGrant, window OfflineReportWindow) (m
 	}
 	allowed := make(map[string]bool)
 	for _, kind := range grant.Kinds {
-		if allowed[kind] || !slices.Contains([]string{OfflineReportStability, OfflineReportSLO}, kind) {
+		if allowed[kind] || !supportedOfflineReportKind(kind) {
 			return nil, errOfflineReport
 		}
 		allowed[kind] = true
