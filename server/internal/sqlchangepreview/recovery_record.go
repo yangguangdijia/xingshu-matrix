@@ -60,6 +60,8 @@ type CustomerRecoveryRecord struct {
 	registration CustomerRecoveryRegistration
 	registeredAt time.Time
 	registrarID  int64
+	observations []CustomerRecoveryObservation
+	cleanup      []CustomerCleanupObservation
 }
 
 func RegisterCustomerRecovery(ctx context.Context, access, cleanupOwner RecoveryRecordAccess, req CustomerRecoveryRegistration, now time.Time) (CustomerRecoveryRecord, error) {
