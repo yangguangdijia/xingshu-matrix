@@ -14,6 +14,7 @@ import (
 
 	"k8s.io/client-go/rest"
 
+	"github.com/yangguangdijia/xingshu-matrix/server/internal/clustertransport"
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/tunnel/wire"
 )
 
@@ -78,13 +79,13 @@ func newUpstreamHandler(kcfg *rest.Config, log *slog.Logger) (http.Handler, erro
 		ForceAttemptHTTP2:     false,
 		MaxIdleConns:          100,
 		MaxIdleConnsPerHost:   100,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
+		IdleConnTimeout:       clustertransport.IdleConnTimeout,
+		TLSHandshakeTimeout:   clustertransport.TLSHandshakeTimeout,
 		ExpectContinueTimeout: time.Second,
 	}
 	cfg := rest.CopyConfig(kcfg)
 	cfg.UserAgent = "" // keep the platform client's User-Agent
-	rt, err := rest.HTTPWrappersForConfig(cfg, base)
+	rt, err := rest.HTTPWrappersForConfig(cfg, clustertransport.NewSplit(base, nil))
 	if err != nil {
 		return nil, fmt.Errorf("kube-apiserver auth wrappers: %w", err)
 	}

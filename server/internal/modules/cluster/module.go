@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -55,6 +56,7 @@ type Module struct {
 	d             *app.Deps
 	log           *slog.Logger
 	clients       *clientCache
+	outbound      clusterOutboundPolicy
 	discoveryWG   sync.WaitGroup
 	discoveryWake chan struct{}
 	hub           agentHub
@@ -97,6 +99,11 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 	if m.log == nil {
 		m.log = slog.Default()
 	}
+	private, err := parseClusterPrivateCIDRs(os.Getenv(clusterPrivateCIDRsEnv))
+	if err != nil {
+		m.log.Error("cluster private CIDR allowlist ignored", "setting", clusterPrivateCIDRsEnv, "error", err)
+	}
+	m.outbound = clusterOutboundPolicy{private: private, audit: d.Audit, log: m.log}
 	if d.Approval != nil {
 		d.Approval.MustRegister(approval.TypeSpec{
 			Type: changeType, Module: "cluster",
@@ -346,7 +353,14 @@ func (m *Module) kube(ctx context.Context, cl *Cluster) (*kubeClients, error) {
 	if cl.ConnectMode == app.ClusterConnectAgent {
 		return m.agentClients(ctx, cl)
 	}
-	return m.clients.get(cl, func() (string, error) { return m.d.Crypto.Decrypt(cl.encKubeconfig) })
+	key := cl.UpdatedAt.UTC().Format(time.RFC3339Nano)
+	return m.clients.getKeyed(cl.ID, key, func() (*kubeClients, error) {
+		raw, err := m.d.Crypto.Decrypt(cl.encKubeconfig)
+		if err != nil {
+			return nil, err
+		}
+		return m.outbound.buildDirectClients(raw, fmt.Sprint(cl.ID))
+	})
 }
 
 type clusterInput struct {
@@ -546,8 +560,12 @@ func (m *Module) executeRegistryChange(ctx context.Context, id, applicantID int6
 		}
 		encrypted, mode, apiServer := "", app.ClusterConnectAgent, ""
 		if !agentMode {
-			mode, apiServer = app.ClusterConnectKubeconfig, mutation.Input.APIServer
-			encrypted, err = m.d.Crypto.Encrypt(mutation.Input.Kubeconfig)
+			in := mutation.Input
+			if err := m.prepareDirectKubeconfig(ctx, &in, "create_execute", in.Name, &applicantID); err != nil {
+				return nil, err
+			}
+			mode, apiServer = app.ClusterConnectKubeconfig, in.APIServer
+			encrypted, err = m.d.Crypto.Encrypt(in.Kubeconfig)
 			if err != nil {
 				return nil, httpx.Internal(err)
 			}
@@ -575,10 +593,15 @@ func (m *Module) executeRegistryChange(ctx context.Context, id, applicantID int6
 		}
 		encrypted := current.encKubeconfig
 		if in.Kubeconfig != "" {
+			if err := m.prepareDirectKubeconfig(ctx, &in, "update_execute", fmt.Sprint(current.ID), &applicantID); err != nil {
+				return nil, err
+			}
 			encrypted, err = m.d.Crypto.Encrypt(in.Kubeconfig)
 			if err != nil {
 				return nil, httpx.Internal(err)
 			}
+		} else if current.ConnectMode != app.ClusterConnectAgent || in.APIServer == "" {
+			in.APIServer = current.APIServer
 		}
 		var updated *Cluster
 		err = store.InTx(ctx, m.d.DB, func(tx pgx.Tx) error {
@@ -647,7 +670,10 @@ func (m *Module) executeRegistryImport(ctx context.Context, row registryChangeRo
 		if entry.Input.Env != row.Env || strings.TrimSpace(entry.Input.Kubeconfig) == "" {
 			return nil, httpx.Conflict("cluster import environment or credentials do not match approval")
 		}
-		version, err := m.testKubeconfig(ctx, entry.Input.Kubeconfig)
+		if err := m.prepareDirectKubeconfig(ctx, &entry.Input, "import_execute", entry.Input.Name, &row.ApplicantID); err != nil {
+			return nil, err
+		}
+		version, err := m.testKubeconfig(ctx, entry.Input.Kubeconfig, entry.Input.Name)
 		if err != nil {
 			return nil, httpx.BadRequest("a cluster connection test failed; no clusters were imported")
 		}
@@ -688,8 +714,8 @@ func (m *Module) executeRegistryImport(ctx context.Context, row registryChangeRo
 	return gin.H{"created": len(created), "failed": 0, "total": len(created), "items": created}, nil
 }
 
-func (m *Module) testKubeconfig(ctx context.Context, raw string) (string, error) {
-	kc, err := buildClients(raw, "")
+func (m *Module) testKubeconfig(ctx context.Context, raw, id string) (string, error) {
+	kc, err := m.outbound.buildDirectClients(raw, id)
 	if err != nil {
 		return "", err
 	}
@@ -766,12 +792,13 @@ func (m *Module) getCluster(c *gin.Context) {
 	}
 }
 
-// prepareKubeconfig validates the kubeconfig, optionally pins a context and
-// fills in the API server address.
-func prepareKubeconfig(in *clusterInput) error {
+func (m *Module) prepareDirectKubeconfig(ctx context.Context, in *clusterInput, phase, id string, actor *int64) error {
 	kc, server, err := kubeconfigForContext(in.Kubeconfig, in.Context)
 	if err != nil {
-		return httpx.BadRequest("invalid kubeconfig")
+		return httpx.BadRequest(err.Error())
+	}
+	if err := m.outbound.validate(ctx, server, phase, id, actor); err != nil {
+		return err
 	}
 	in.Kubeconfig = kc
 	in.APIServer = server
@@ -818,7 +845,7 @@ func (m *Module) createCluster(c *gin.Context) {
 		httpx.Fail(c, httpx.BadRequest("kubeconfig is required"))
 		return
 	}
-	if err := prepareKubeconfig(&in); err != nil {
+	if err := m.prepareDirectKubeconfig(c.Request.Context(), &in, "registry_request", in.Name, &p.UserID); err != nil {
 		httpx.Fail(c, err)
 		return
 	}
@@ -869,7 +896,7 @@ func (m *Module) updateCluster(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(in.Kubeconfig) != "" && !strings.Contains(in.Kubeconfig, "***") {
-		if err := prepareKubeconfig(&in); err != nil {
+		if err := m.prepareDirectKubeconfig(c.Request.Context(), &in, "registry_request", in.Name, &p.UserID); err != nil {
 			httpx.Fail(c, err)
 			return
 		}
@@ -916,9 +943,12 @@ func (m *Module) deleteCluster(c *gin.Context) {
 }
 
 // probe calls /version and persists status (best effort).
-func (m *Module) probe(ctx context.Context, cl *Cluster) map[string]any {
+func (m *Module) probe(ctx context.Context, cl *Cluster, actor *int64) map[string]any {
 	res := map[string]any{"ok": false}
 	kc, err := m.kube(ctx, cl)
+	if err == nil && cl.ConnectMode != app.ClusterConnectAgent {
+		err = m.outbound.validate(ctx, kc.rest.Host, "test_registered", fmt.Sprint(cl.ID), actor)
+	}
 	var ver string
 	if err == nil {
 		ver, err = serverVersion(ctx, kc.cs)
@@ -939,7 +969,11 @@ func (m *Module) probe(ctx context.Context, cl *Cluster) map[string]any {
 
 func (m *Module) testCluster(c *gin.Context) {
 	if cl, ok := m.clusterFor(c); ok {
-		httpx.OK(c, m.probe(c.Request.Context(), cl))
+		var actor *int64
+		if p := rbac.PrincipalFrom(c); p != nil {
+			actor = &p.UserID
+		}
+		httpx.OK(c, m.probe(c.Request.Context(), cl, actor))
 	}
 }
 
@@ -953,12 +987,17 @@ func (m *Module) testRaw(c *gin.Context) {
 	if !httpx.Bind(c, &in) {
 		return
 	}
-	raw, _, err := kubeconfigForContext(in.Kubeconfig, in.Context)
-	if err != nil {
+	ctx := c.Request.Context()
+	var actor *int64
+	if p := rbac.PrincipalFrom(c); p != nil {
+		actor = &p.UserID
+	}
+	input := clusterInput{Kubeconfig: in.Kubeconfig, Context: in.Context}
+	if err := m.prepareDirectKubeconfig(ctx, &input, "test_raw", "", actor); err != nil {
 		httpx.OK(c, gin.H{"ok": false, "error": err.Error()})
 		return
 	}
-	kc, err := buildClients(raw, "")
+	kc, err := m.outbound.buildDirectClients(input.Kubeconfig, "")
 	if err != nil {
 		httpx.OK(c, gin.H{"ok": false, "error": err.Error()})
 		return

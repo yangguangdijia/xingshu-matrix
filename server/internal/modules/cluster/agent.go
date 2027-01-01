@@ -209,7 +209,16 @@ func (m *Module) agentClients(ctx context.Context, cl *Cluster) (*kubeClients, e
 	if err != nil {
 		return nil, err
 	}
-	return m.clients.getKeyed(cl.ID, "agent:"+sessionID, func() (*kubeClients, error) { return clientsFromRest(cfg) })
+	return m.clients.getKeyed(cl.ID, "agent:"+sessionID, func() (*kubeClients, error) {
+		cfg := rest.CopyConfig(cfg)
+		origin, err := clusterServerURL(cfg.Host)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Proxy = noClusterProxy
+		cfg.Wrap(func(next http.RoundTripper) http.RoundTripper { return clusterOriginGuard{origin: origin, next: next} })
+		return clientsFromRest(cfg)
+	})
 }
 
 // markAgentOnline fills AgentOnline for agent clusters in a response.

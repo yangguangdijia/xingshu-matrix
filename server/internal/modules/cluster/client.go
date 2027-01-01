@@ -2,12 +2,15 @@ package cluster
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -40,28 +43,6 @@ type clientCache struct {
 }
 
 func newClientCache() *clientCache { return &clientCache{m: map[int64]cacheEntry{}} }
-
-func (c *clientCache) get(cl *Cluster, kubeconfig func() (string, error)) (*kubeClients, error) {
-	key := cl.UpdatedAt.UTC().Format(time.RFC3339Nano)
-	c.mu.Lock()
-	if e, ok := c.m[cl.ID]; ok && e.key == key {
-		c.mu.Unlock()
-		return e.kc, nil
-	}
-	c.mu.Unlock()
-	raw, err := kubeconfig()
-	if err != nil {
-		return nil, err
-	}
-	kc, err := buildClients(raw, "")
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	c.m[cl.ID] = cacheEntry{key: key, kc: kc}
-	c.mu.Unlock()
-	return kc, nil
-}
 
 // getKeyed caches clients built by build under an explicit key (e.g. a tunnel session ID).
 func (c *clientCache) getKeyed(id int64, key string, build func() (*kubeClients, error)) (*kubeClients, error) {
@@ -135,7 +116,26 @@ func buildClients(raw, kctx string) (*kubeClients, error) {
 	return clientsFromRest(rc)
 }
 
+func (p clusterOutboundPolicy) buildDirectClients(raw, id string) (*kubeClients, error) {
+	selected, _, err := kubeconfigForContext(raw, "")
+	if err != nil {
+		return nil, err
+	}
+	rc, err := restFromKubeconfig(selected, "")
+	if err != nil {
+		return nil, err
+	}
+	if err := p.apply(rc, id); err != nil {
+		return nil, err
+	}
+	return clientsFromRest(rc)
+}
+
 func clientsFromRest(rc *rest.Config) (*kubeClients, error) {
+	rc, err := withClusterTransport(rc)
+	if err != nil {
+		return nil, err
+	}
 	cs, err := kubernetes.NewForConfig(rc)
 	if err != nil {
 		return nil, err
@@ -160,27 +160,27 @@ func streamConfig(rc *rest.Config) *rest.Config {
 }
 
 func serverVersion(ctx context.Context, cs kubernetes.Interface) (string, error) {
-	type res struct {
-		v   string
-		err error
+	checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	client := cs.Discovery().RESTClient()
+	if client == nil {
+		return "", errors.New("cluster discovery REST client is unavailable")
 	}
-	ch := make(chan res, 1)
-	go func() {
-		v, err := cs.Discovery().ServerVersion()
-		if err != nil {
-			ch <- res{err: err}
-			return
-		}
-		ch <- res{v: v.GitVersion}
-	}()
-	select {
-	case r := <-ch:
-		return r.v, r.err
-	case <-ctx.Done():
+	body, err := client.Get().AbsPath("/version").Do(checkCtx).Raw()
+	if ctx.Err() != nil {
 		return "", ctx.Err()
-	case <-time.After(15 * time.Second):
+	}
+	if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
 		return "", errors.New("timeout contacting API server")
 	}
+	if err != nil {
+		return "", err
+	}
+	var info version.Info
+	if err := json.Unmarshal(body, &info); err != nil {
+		return "", fmt.Errorf("unable to parse the server version: %w", err)
+	}
+	return info.GitVersion, nil
 }
 
 // kubeErr maps Kubernetes API errors to platform errors.
