@@ -118,7 +118,7 @@ func (m *Module) resourceDetail(c *gin.Context) {
 		return
 	}
 	// The reference is opaque. Following it still requires the original module's authorization.
-	detail.SyntheticSource = strings.HasPrefix(detail.MergeKey, "inventory:")
+	detail.SyntheticSource = strings.HasPrefix(detail.MergeKey, "inventory:") || detail.RefModule == "k8s" || detail.RefModule == "prometheus"
 	httpx.OK(c, detail)
 }
 
