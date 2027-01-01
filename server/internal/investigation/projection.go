@@ -126,6 +126,29 @@ var ErrInvalidPage = errors.New("invalid investigation page")
 // It does not retain or revalidate a returned view, and an offset must not be
 // treated as a durable or permission-bearing reference across calls.
 func Project(ctx context.Context, reader Reader, authorize ReadAuthorizer, evidence []Evidence, relations []Relation, request PageRequest) (Page, error) {
+	return projectPage(ctx, reader, authorize, evidence, relations, request, nil)
+}
+
+// Origin records the exact inputs used to render one authorized incident.
+// RelationRows indexes the input slice; duplicate authorized assertions are
+// all retained for the trusted caller. This is not a serializable view.
+type Origin struct {
+	Evidence     []EvidenceKey `json:"-"`
+	RelationRows [][]int       `json:"-"`
+}
+
+// ProjectWithOrigins returns a page and its same-call origins, for trusted
+// internal consumers only. It applies exactly the same visibility rules.
+func ProjectWithOrigins(ctx context.Context, reader Reader, authorize ReadAuthorizer, evidence []Evidence, relations []Relation, request PageRequest) (Page, []Origin, error) {
+	var origins []Origin
+	page, err := projectPage(ctx, reader, authorize, evidence, relations, request, &origins)
+	if err != nil {
+		return page, nil, err
+	}
+	return page, origins, nil
+}
+
+func projectPage(ctx context.Context, reader Reader, authorize ReadAuthorizer, evidence []Evidence, relations []Relation, request PageRequest, origins *[]Origin) (Page, error) {
 	empty := Page{Incidents: []IncidentView{}}
 	if request.Offset < 0 || request.Limit < 0 || request.Limit > 100 {
 		return empty, ErrInvalidPage
@@ -154,7 +177,7 @@ func Project(ctx context.Context, reader Reader, authorize ReadAuthorizer, evide
 	for i, item := range visible {
 		index[item.Key] = i
 	}
-	links := visibleRelations(relations, index, canRead)
+	links := visibleRelations(relations, index, canRead, origins != nil)
 	groups := groupEvidence(len(visible), links)
 	// Groups are discovered by the first visible timeline entry. Preserve that
 	// visible-only tie-break when the latest observation times are equal.
@@ -174,6 +197,9 @@ func Project(ctx context.Context, reader Reader, authorize ReadAuthorizer, evide
 		result.Incidents = make([]IncidentView, 0, end-request.Offset)
 		for _, group := range groups[request.Offset:end] {
 			result.Incidents = append(result.Incidents, group.view(visible))
+			if origins != nil {
+				*origins = append(*origins, group.origin(visible))
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -229,11 +255,12 @@ type visibleRelation struct {
 	basis       []int
 	version     uint16
 	reason      RelationReason
+	rows        []int
 }
 
-func visibleRelations(relations []Relation, index map[EvidenceKey]int, canRead func(Scope) bool) []visibleRelation {
+func visibleRelations(relations []Relation, index map[EvidenceKey]int, canRead func(Scope) bool, capture bool) []visibleRelation {
 	var links []visibleRelation
-	for _, relation := range relations {
+	for row, relation := range relations {
 		if !relation.Classified || len(relation.Basis) == 0 || relation.RuleVersion == 0 || relation.Reason != ReasonSharedObservation {
 			continue
 		}
@@ -246,10 +273,23 @@ func visibleRelations(relations []Relation, index map[EvidenceKey]int, canRead f
 		if len(basis) == 0 || !canRead(relation.Scope) {
 			continue
 		}
-		links = append(links, visibleRelation{min(left, right), max(left, right), basis, relation.RuleVersion, relation.Reason})
+		link := visibleRelation{left: min(left, right), right: max(left, right), basis: basis, version: relation.RuleVersion, reason: relation.Reason}
+		if capture {
+			link.rows = []int{row}
+		}
+		links = append(links, link)
 	}
-	slices.SortFunc(links, compareRelations)
-	return slices.CompactFunc(links, func(a, b visibleRelation) bool { return compareRelations(a, b) == 0 })
+	slices.SortStableFunc(links, compareRelations)
+	merged := links[:0]
+	for _, link := range links {
+		if len(merged) != 0 && compareRelations(merged[len(merged)-1], link) == 0 {
+			prior := &merged[len(merged)-1]
+			prior.rows = append(prior.rows, link.rows...)
+			continue
+		}
+		merged = append(merged, link)
+	}
+	return merged
 }
 
 func visibleBasis(keys []EvidenceKey, index map[EvidenceKey]int) []int {
@@ -370,4 +410,15 @@ func (c component) view(evidence []Evidence) IncidentView {
 		})
 	}
 	return incident
+}
+
+func (c component) origin(visible []Evidence) Origin {
+	out := Origin{Evidence: make([]EvidenceKey, 0, len(c.members)), RelationRows: make([][]int, 0, len(c.links))}
+	for _, i := range c.members {
+		out.Evidence = append(out.Evidence, visible[i].Key)
+	}
+	for _, link := range c.links {
+		out.RelationRows = append(out.RelationRows, link.rows)
+	}
+	return out
 }
