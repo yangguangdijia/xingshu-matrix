@@ -214,6 +214,10 @@ docker build -f Dockerfile.cluster-agent --build-arg VERSION=v1.34.1 \
 
 稳定视图目前仅覆盖集群、主机、堡垒机资产和节点、数据源、告警及值班/故障的部分 `GET`。客户端不自动发现、不跟随重定向、不提供写操作；MCP 为 beta，不纳入稳定视图。弃用元数据支持 `Deprecation` 与 `Sunset`，本次未给现有操作设置退役日期。Go/Python 客户端尚未作为 SDK 发布。
 
+## 普通运维事件人工交办（合成预览）
+
+仅对预先提供且经人工授权的合成普通事件生成离线关联。只读进度必须匹配已有绑定及当前授权，缺失时显示未知，不重发、不改事件。详见[离线契约](docs/api/offline-ordinary-handoff.md)。
+
 ## 文档
 
 | 文档 | 说明 |
