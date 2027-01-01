@@ -272,10 +272,14 @@ func (s *Service) revalidate(ctx context.Context, who iv.Reader, handle Handle) 
 }
 
 func (s *Service) load(ctx context.Context, who iv.Reader) (checkedView, stamp, error) {
-	if s.source == nil || ctx.Err() != nil || !validIdentity(who.Tenant) || !validIdentity(who.Subject) {
+	return loadView(ctx, s.source, who)
+}
+
+func loadView(ctx context.Context, source Source, who iv.Reader) (checkedView, stamp, error) {
+	if source == nil || ctx.Err() != nil || !validIdentity(who.Tenant) || !validIdentity(who.Subject) {
 		return checkedView{}, stamp{}, ErrUnavailable
 	}
-	snap, err := s.source(ctx, who)
+	snap, err := source(ctx, who)
 	v := snap.Versions
 	if err != nil || snap.Reader != who || snap.Dataset == nil || v.Permission == 0 || v.Policy == 0 || v.Projection == 0 || v.Model == 0 || v.Rules == 0 ||
 		len(snap.ReadScopes) > maxScopes || len(snap.AdviceScopes) > maxScopes {
