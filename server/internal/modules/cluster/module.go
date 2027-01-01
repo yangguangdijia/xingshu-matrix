@@ -55,6 +55,7 @@ type Module struct {
 	d             *app.Deps
 	log           *slog.Logger
 	clients       *clientCache
+	helmChanges   *helmChangeService
 	discoveryWG   sync.WaitGroup
 	discoveryWake chan struct{}
 	hub           agentHub
@@ -1067,6 +1068,9 @@ func (m *Module) change(action string) gin.HandlerFunc {
 // Missing approval service, principal or environment policy is an error, never
 // an implicit allow: Kubernetes writes must always pass the server-side gate.
 func (m *Module) runChange(ctx context.Context, p *rbac.Principal, cl *Cluster, pl changePayload, reason string) (any, *approval.Ticket, error) {
+	if isHelmChangeAction(pl.Action) {
+		return m.runHelmChange(ctx, p, cl, pl)
+	}
 	if m.d.Approval == nil {
 		return nil, nil, httpx.NewError(http.StatusServiceUnavailable, httpx.CodeUnavailable, "审批服务不可用，集群变更已拒绝")
 	}

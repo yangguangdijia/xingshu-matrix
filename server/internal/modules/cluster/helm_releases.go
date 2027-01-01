@@ -147,26 +147,34 @@ type HelmReleaseRow struct {
 	CorruptRevisions []HelmReleaseRevision `json:"corrupt_revisions"`
 }
 
-func decodeHelmRelease(data []byte) (HelmReleaseRevision, error) {
-	var out HelmReleaseRevision
+func helmReleaseJSON(data []byte) ([]byte, error) {
 	if len(data) == 0 || len(data) > 4<<20 {
-		return out, fmt.Errorf("release payload missing or too large")
+		return nil, fmt.Errorf("release payload missing or too large")
 	}
 	// The Kubernetes JSON decoder has already decoded the outer Secret base64.
 	decoded, err := base64.StdEncoding.DecodeString(string(data))
 	if err != nil {
-		return out, fmt.Errorf("invalid Helm base64")
+		return nil, fmt.Errorf("invalid Helm base64")
 	}
 	if len(decoded) >= 2 && decoded[0] == 0x1f && decoded[1] == 0x8b {
 		z, err := gzip.NewReader(bytes.NewReader(decoded))
 		if err != nil {
-			return out, fmt.Errorf("invalid Helm gzip")
+			return nil, fmt.Errorf("invalid Helm gzip")
 		}
 		decoded, err = io.ReadAll(io.LimitReader(z, (16<<20)+1))
 		_ = z.Close()
 		if err != nil || len(decoded) > 16<<20 {
-			return out, fmt.Errorf("invalid or oversized Helm gzip")
+			return nil, fmt.Errorf("invalid or oversized Helm gzip")
 		}
+	}
+	return decoded, nil
+}
+
+func decodeHelmRelease(data []byte) (HelmReleaseRevision, error) {
+	var out HelmReleaseRevision
+	decoded, err := helmReleaseJSON(data)
+	if err != nil {
+		return out, err
 	}
 	var release struct {
 		Name      string `json:"name"`

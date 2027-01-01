@@ -33,7 +33,7 @@ import (
 // Ticket statuses.
 const (
 	StatusPending   = "pending"
-	StatusApproved  = "approved" // approved, handler running
+	StatusApproved  = "approved" // approved; handler running or handed off (HandoffOnly)
 	StatusRejected  = "rejected"
 	StatusCancelled = "cancelled"
 	StatusExecuted  = "executed" // handler succeeded
@@ -96,10 +96,14 @@ type TypeSpec struct {
 	ApproverPermission string `json:"approver_permission"`
 	// PolicyIndependent marks ticket types that always require an explicit
 	// approval but do not depend on the environment's optional change policy.
-	PolicyIndependent bool                                  `json:"policy_independent"`
-	Timeout           time.Duration                         `json:"-"` // handler timeout, default 10m
-	Handler           Handler                               `json:"-"`
-	SanitizePayload   func(json.RawMessage) json.RawMessage `json:"-"`
+	PolicyIndependent bool `json:"policy_independent"`
+	// HandoffOnly keeps a successful queue handoff approved, not executed.
+	HandoffOnly bool `json:"-"`
+	// AuthorizeDecision, when set, can further restrict who approves or rejects.
+	AuthorizeDecision func(context.Context, *rbac.Principal, *Ticket) error `json:"-"`
+	Timeout           time.Duration                                         `json:"-"` // handler timeout, default 10m
+	Handler           Handler                                               `json:"-"`
+	SanitizePayload   func(json.RawMessage) json.RawMessage                 `json:"-"`
 }
 
 // PolicySource provides environment change policies (rbac.Service).
@@ -490,6 +494,9 @@ func (s *Service) execute(spec TypeSpec, t Ticket) {
 		}
 	}
 	status, msg := StatusExecuted, ""
+	if spec.HandoffOnly && err == nil {
+		status = StatusApproved
+	}
 	if err != nil {
 		status, msg = StatusFailed, err.Error()
 		s.log.Error("approval handler failed", "id", t.ID, "type", t.Type, "error", err)
@@ -522,6 +529,11 @@ func (s *Service) decide(ctx context.Context, p *rbac.Principal, id int64, statu
 	}
 	if err := CheckDecide(p, cur, perm); err != nil {
 		return nil, err
+	}
+	if spec, ok := s.spec(cur.Type); ok && spec.AuthorizeDecision != nil {
+		if err := spec.AuthorizeDecision(ctx, p, cur); err != nil {
+			return nil, err
+		}
 	}
 	t, err := s.repo.Decide(ctx, id, status, p.UserID, p.Username, comment)
 	if errors.Is(err, errNotPending) {
