@@ -3,6 +3,7 @@ package cluster
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -238,6 +239,17 @@ type eventQuery struct {
 	Limit                       int
 }
 
+func listNamespaceEvents(ctx context.Context, cs kubernetes.Interface, namespace string, opts metav1.ListOptions) ([]corev1.Event, string, error) {
+	list, err := cs.CoreV1().Events(namespace).List(ctx, opts)
+	if err != nil {
+		return nil, "", err
+	}
+	if list == nil {
+		return nil, "", errors.New("nil Kubernetes event list")
+	}
+	return list.Items, list.Continue, nil
+}
+
 func listEventRows(ctx context.Context, cs kubernetes.Interface, q eventQuery) ([]EventRow, error) {
 	sel := []fields.Selector{}
 	if q.Kind != "" {
@@ -249,12 +261,12 @@ func listEventRows(ctx context.Context, cs kubernetes.Interface, q eventQuery) (
 	if q.Type != "" {
 		sel = append(sel, fields.OneTermEqualSelector("type", q.Type))
 	}
-	l, err := cs.CoreV1().Events(q.Namespace).List(ctx, metav1.ListOptions{FieldSelector: fields.AndSelectors(sel...).String()})
+	events, _, err := listNamespaceEvents(ctx, cs, q.Namespace, metav1.ListOptions{FieldSelector: fields.AndSelectors(sel...).String()})
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]EventRow, 0, len(l.Items))
-	for _, e := range l.Items {
+	rows := make([]EventRow, 0, len(events))
+	for _, e := range events {
 		last := e.LastTimestamp.Time
 		if last.IsZero() {
 			last = e.EventTime.Time
