@@ -20,6 +20,8 @@ type Message struct {
 	Name       string          `json:"name,omitempty"`
 	ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+
+	preparedEvidence bool
 }
 
 // TextMessage builds a message with string content.

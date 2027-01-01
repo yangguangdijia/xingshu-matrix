@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/yangguangdijia/xingshu-matrix/server/internal/httpx"
@@ -23,10 +24,12 @@ type ChatRequest struct {
 	Variables  map[string]any `json:"variables"`
 	Messages   []Message      `json:"messages" binding:"required,min=1,max=200"`
 	// Tools: true offers every tool the user may use; a list restricts to names.
-	Tools       json.RawMessage `json:"tools"`
-	Stream      *bool           `json:"stream"`
-	Temperature *float32        `json:"temperature"`
-	MaxTokens   int             `json:"max_tokens"`
+	Tools json.RawMessage `json:"tools"`
+	// FreshToolRequest isolates the final user message from tool-result history.
+	FreshToolRequest bool     `json:"fresh_tool_request,omitempty"`
+	Stream           *bool    `json:"stream"`
+	Temperature      *float32 `json:"temperature"`
+	MaxTokens        int      `json:"max_tokens"`
 }
 
 // toolSelection parses the "tools" field: true/false or ["name", ...].
@@ -80,23 +83,60 @@ func (s *Service) Chat(ctx context.Context, p *rbac.Principal, req ChatRequest, 
 		return httpx.Internal(fmt.Errorf("decrypt model api key: %w", err))
 	}
 
-	msgs := make([]Message, 0, len(req.Messages)+1)
-	sys, err := s.systemPrompt(ctx, req)
-	if err != nil {
-		return err
-	}
-	if sys != "" {
-		msgs = append(msgs, TextMessage("system", sys))
-	}
-	msgs = append(msgs, RedactMessages(req.Messages)...)
-
 	toolsOn, names, err := req.toolSelection()
 	if err != nil {
 		return err
 	}
+	input := req.Messages
+	var hasToolHistory, hasPreparedEvidence bool
+	for _, msg := range input {
+		hasToolHistory = hasToolHistory || msg.Role == "tool"
+		hasPreparedEvidence = hasPreparedEvidence || msg.preparedEvidence
+	}
+	guarded := hasToolHistory || hasPreparedEvidence
+	if req.FreshToolRequest {
+		last := input[len(input)-1]
+		var text string
+		if !toolsOn || hasPreparedEvidence || last.Role != "user" || len(last.ToolCalls) != 0 || last.ToolCallID != "" ||
+			json.Unmarshal(last.Content, &text) != nil || strings.TrimSpace(text) == "" {
+			return httpx.Validation("fresh_tool_request requires tools and a final non-empty user text message")
+		}
+		// Previous messages and variables are not part of a newly authorized planning turn.
+		input = []Message{TextMessage("user", text)}
+		guarded = false
+		req.Variables = nil
+	} else if hasToolHistory {
+		req.Variables = nil
+	}
+
+	sys, err := s.systemPrompt(ctx, req)
+	if err != nil {
+		return err
+	}
+	msgs := make([]Message, 0, len(input)+2)
+	if sys != "" {
+		msgs = append(msgs, TextMessage("system", sys))
+	}
+	for _, msg := range input {
+		switch {
+		case msg.Role == "tool":
+			msgs = append(msgs, modelToolResult(msg))
+		case msg.preparedEvidence:
+			msgs = append(msgs, msg)
+		default:
+			msgs = append(msgs, RedactMessage(msg))
+		}
+	}
+	if guarded {
+		msgs = guardOperationalMessages(msgs)
+	}
 	var tools []Tool
-	if toolsOn {
+	if toolsOn && !guarded {
 		tools = s.Tools.Available(p, names)
+	}
+	offered := make(map[string]Tool, len(tools))
+	for _, tool := range tools {
+		offered[tool.Name] = tool
 	}
 
 	up := chatRequest{Model: model.Model, Messages: msgs, MaxTokens: model.MaxTokens}
@@ -115,9 +155,12 @@ func (s *Service) Chat(ctx context.Context, p *rbac.Principal, req ChatRequest, 
 
 	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
 	defer cancel()
-	rounds := s.MaxToolRounds
 	for round := 0; ; round++ {
-		res, err := streamChat(ctx, s.HTTP, model, apiKey, up, em.Chunk)
+		onChunk := em.Chunk
+		if guarded {
+			onChunk = func(raw []byte) error { return emitEvidenceAnswer(em, raw) }
+		}
+		res, err := streamChat(ctx, s.HTTP, model, apiKey, up, onChunk)
 		if err != nil {
 			var ue *UpstreamError
 			if errors.As(err, &ue) {
@@ -128,11 +171,11 @@ func (s *Service) Chat(ctx context.Context, p *rbac.Principal, req ChatRequest, 
 			}
 			return httpx.NewError(http.StatusBadGateway, httpx.CodeUpstream, "AI 模型接口调用失败").Wrap(err)
 		}
-		if len(res.ToolCalls) == 0 || len(tools) == 0 {
+		if len(res.ToolCalls) == 0 || len(up.Tools) == 0 {
 			return nil
 		}
-		if round >= rounds {
-			return em.Event("error", map[string]any{"message": fmt.Sprintf("tool-call rounds exceeded (%d)", rounds)})
+		if round >= s.MaxToolRounds {
+			return em.Event("error", map[string]any{"message": fmt.Sprintf("tool-call rounds exceeded (%d)", s.MaxToolRounds)})
 		}
 		// Assistant turn that requested the tools.
 		assistant := Message{Role: "assistant", Content: json.RawMessage("null"), ToolCalls: res.ToolCalls}
@@ -144,11 +187,11 @@ func (s *Service) Chat(ctx context.Context, p *rbac.Principal, req ChatRequest, 
 
 		var confirmations []map[string]any
 		for _, tc := range res.ToolCalls {
-			tool, ok := s.Tools.Get(tc.Function.Name)
+			tool, ok := offered[tc.Function.Name]
 			var out Message
 			switch {
 			case !ok:
-				out = toolMessage(tc.ID, map[string]any{"error": "unknown tool " + tc.Function.Name})
+				out = toolMessage(tc.ID, map[string]any{"error": "tool not offered in this request"})
 			case !p.Can(tool.Permission):
 				out = toolMessage(tc.ID, map[string]any{"error": "permission denied: " + tool.Permission})
 			case tool.RequiresConfirmation:
@@ -166,7 +209,7 @@ func (s *Service) Chat(ctx context.Context, p *rbac.Principal, req ChatRequest, 
 				out = s.runTool(ctx, p, tool, tc.ID, normaliseArgs(tc.Function.Arguments))
 				_ = em.Event("tool_result", map[string]any{"tool_call_id": tc.ID, "tool": tool.Name, "content": out.Content})
 			}
-			up.Messages = append(up.Messages, out)
+			up.Messages = append(up.Messages, modelToolResult(out))
 			appended = append(appended, out)
 		}
 		if len(confirmations) > 0 {
@@ -174,6 +217,10 @@ func (s *Service) Chat(ctx context.Context, p *rbac.Principal, req ChatRequest, 
 			// tool messages to `messages` and calls /ai/chat again.
 			return em.Event("tool_confirmation", map[string]any{"pending": confirmations, "messages": appended})
 		}
+		// Tool output can inform the answer, but cannot start another planning turn.
+		up.Messages = guardOperationalMessages(up.Messages)
+		up.Tools, up.ToolChoice = nil, ""
+		guarded = true
 	}
 }
 
@@ -217,8 +264,11 @@ func (s *Service) ExecuteConfirmed(ctx context.Context, p *rbac.Principal, id st
 		Error string `json:"error"`
 	}
 	var str string
-	if json.Unmarshal(msg.Content, &str) == nil && json.Unmarshal([]byte(str), &probe) == nil && probe.Error != "" {
-		status, errMsg = "failed", probe.Error
+	if json.Unmarshal(msg.Content, &str) == nil {
+		body, _ := strings.CutSuffix(str, toolResultTruncatedSuffix)
+		if json.Unmarshal([]byte(body), &probe) == nil && probe.Error != "" {
+			status, errMsg = "failed", probe.Error
+		}
 	}
 	resJSON := json.RawMessage(str)
 	if !json.Valid(resJSON) {
@@ -283,11 +333,19 @@ func toolMessage(callID string, v any) Message {
 	if err != nil {
 		b, _ = json.Marshal(map[string]any{"error": "unserialisable tool result"})
 	}
-	b = []byte(RedactSecrets(string(b)))
-	if len(b) > maxToolResultBytes {
-		b = append(b[:maxToolResultBytes:maxToolResultBytes], []byte("...(truncated)")...)
+	redacted := []byte(RedactSecrets(string(b)))
+	if json.Valid(redacted) {
+		b = redacted
 	}
-	content, _ := json.Marshal(string(b))
+	body, truncated, err := LimitOperationalJSON(json.RawMessage(b), maxToolResultBytes-len(toolResultTruncatedSuffix))
+	if err != nil {
+		body = json.RawMessage(`{"error":"unserialisable tool result"}`)
+	}
+	text := string(body)
+	if truncated {
+		text += toolResultTruncatedSuffix
+	}
+	content, _ := json.Marshal(text)
 	return Message{Role: "tool", ToolCallID: callID, Content: content}
 }
 

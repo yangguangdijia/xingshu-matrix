@@ -591,7 +591,7 @@ func invKnownSteps(steps []StepDraft) []StepDraft {
 // invAskModel sends masked evidence plus the rule verdict and collects the text.
 func (m *Module) invAskModel(ctx context.Context, c *Case, modelID int64, ev []EvidenceItem, concl Conclusion, plans []PlanDraft) (string, error) {
 	rejections := m.invRejections(ctx, c.ID)
-	user, err := invUserPrompt(c, ev, concl, plans)
+	user, err := invEvidencePrompt(c, ev, concl, plans, rejections)
 	if err != nil {
 		return "", err
 	}
@@ -599,8 +599,8 @@ func (m *Module) invAskModel(ctx context.Context, c *Case, modelID int64, ev []E
 	p := &rbac.Principal{Username: "aiops-investigate", Permissions: []string{"ai:chat"}, EnvScope: []string{c.Env}}
 	err = m.d.AI.Chat(ctx, p, ai.ChatRequest{Scene: "aiops.investigate", ModelID: modelID, MaxTokens: 3000,
 		Tools: json.RawMessage("false"), Messages: []ai.Message{
-			ai.TextMessage("system", invSystemPrompt(ActionSpecs(), rejections)),
-			ai.TextMessage("user", user),
+			ai.TextMessage("system", invSystemPrompt(ActionSpecs(), nil)),
+			user,
 		}}, em)
 	if err != nil {
 		return "", err
