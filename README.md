@@ -173,6 +173,12 @@ sudo bash deploy/baremetal/uninstall.sh /opt/xingshu-matrix   # 卸载
 | 通信安全 | Agent 隧道会话密钥校验；副本间转发 HMAC 签名并限制时间窗口；通知外发地址白名单 |
 | 失败关闭 | 权限、审批、模型或集群 API 不可用时操作明确失败，不伪造成功 |
 
+### 调查目录与处置账本（未合并、未发布）
+
+内部 PostgreSQL 适配器通过 `NewLedger` 接收连接池与 `LedgerAuthority`。后者须在同一事务内绑定当前主体并锁定授权条件，没有默认实现。用 `Ledger.Create` 登记已核准目录和初始审计，再通过原有 `Service` 处理局部认领、结论、全局复核与重开。
+
+局部操作只锁当前工作项；结案复核全部当前范围和证据版本。状态与审计一并提交。提交结果不明时先核对，不能直接重试。`LedgerMigrations()` 只返回独立迁移源 `0001_ledger`，没有在启动流程注册，也没有接入 HTTP 或真实数据。
+
 ## 开发与构建
 
 ```bash
