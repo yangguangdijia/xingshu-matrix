@@ -51,6 +51,12 @@
 | 权限与审计 | 用户、角色、部门与用户组；OIDC 单点登录与 LDAP；按环境限定数据范围；审批流；会话管理；完整审计日志 |
 | 平台设置 | 平台名称与品牌、系统邮件与自助找回密码、密码与登录安全策略、AI 模型管理 |
 
+### 集群健康记录与扩容核验（未合并、未发布）
+
+健康记录依赖集群模块迁移 `0006_health_probe`。由服务端显式调用 `RegisterClusterHealthJobs` 注册处理器，再通过 `EnqueueSweep` 提交检查。连续失败达到阈值才记录失联；恢复也会留痕。此分支未启动周期探测。
+
+核对扩容结果时，向 `NewScaleVerificationService` 提供可信基线、授权快照和合成观察来源，再调用 `Verify`。`pending_verification` 表示仍缺有效证据，`expected_nodes_ready` 仅表示预期 UID 对应的节点就绪，不能证明某次加节点操作已执行。核验不会连接主机或触发扩容。
+
 ## 技术架构
 
 ```mermaid
