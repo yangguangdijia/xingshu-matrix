@@ -42,17 +42,19 @@ const columns = `uid::text,type,name,ip,env,merge_key,ref_module,ref_id,labels,a
 // $1 is always the caller's allowed environments.
 const inScope = `($1::text[] IS NULL OR env = ANY($1))`
 
-func resources(ctx context.Context, db store.DB, page httpx.Page, envs []string, ip, status, q, typ string, since time.Time) ([]Resource, int64, error) {
+func resources(ctx context.Context, db store.DB, page httpx.Page, envs []string, ip, status, q, typ string, since time.Time, biz, team, labelKey, labelValue string) ([]Resource, int64, error) {
 	const where = ` FROM cmdb_resources WHERE ` + inScope + `
 		AND ($2='' OR ip=$2) AND ($3='' OR status=$3)
 		AND ($4='' OR name ILIKE '%'||$4||'%' OR ip ILIKE '%'||$4||'%')
-		AND ($5='' OR type=$5) AND updated_at >= $6`
-	args := []any{envs, ip, status, q, typ, since}
+		AND ($5='' OR type=$5) AND updated_at >= $6
+		AND ($7='' OR business_system=$7) AND ($8='' OR owner_team=$8)
+		AND ($9='' OR labels->>$9=$10)`
+	args := []any{envs, ip, status, q, typ, since, biz, team, labelKey, labelValue}
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*)`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := db.Query(ctx, `SELECT `+columns+where+` ORDER BY updated_at DESC,id DESC LIMIT $7 OFFSET $8`,
+	rows, err := db.Query(ctx, `SELECT `+columns+where+` ORDER BY updated_at DESC,id DESC LIMIT $11 OFFSET $12`,
 		append(args, page.Limit(), page.Offset())...)
 	if err != nil {
 		return nil, 0, err

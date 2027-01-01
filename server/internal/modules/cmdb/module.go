@@ -1,4 +1,4 @@
-// Package cmdb maintains the reviewed inventory of enrolled Matrix agents.
+// Package cmdb maintains reviewed Matrix inventory and business ownership.
 package cmdb
 
 import (
@@ -22,7 +22,10 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-type Module struct{ db store.DB }
+type Module struct {
+	db        store.DB
+	inventory InventorySource
+}
 
 func New() *Module             { return &Module{} }
 func (m *Module) Name() string { return "cmdb" }
@@ -36,7 +39,8 @@ func (m *Module) Permissions() []rbac.Permission {
 		rbac.P("cmdb", "cmdb", "read", "查看和反查资源"),
 		rbac.P("cmdb", "cmdb", "write", "维护资源关系"),
 		rbac.P("cmdb", "cmdb", "source", "从已注册的 Agent 发现资源"),
-		rbac.P("cmdb", "cmdb", "confirm", "确认或忽略资源草稿"),
+		rbac.P("cmdb", "cmdb", "confirm", "确认资源草稿与导入差异"),
+		rbac.P("cmdb", "cmdb", "biz", "维护业务系统与资源归属"),
 	}
 }
 
@@ -44,6 +48,14 @@ func (m *Module) Register(r *gin.RouterGroup, d *app.Deps) {
 	m.db = d.DB
 	g := r.Group("/cmdb")
 	g.GET("/resources", rbac.RequirePerm("cmdb:read"), m.list)
+	g.GET("/resources/:uid", rbac.RequirePerm("cmdb:read"), m.resourceDetail)
+	g.GET("/types", rbac.RequirePerm("cmdb:read"), m.listTypes)
+	g.GET("/business-systems", rbac.RequirePerm("cmdb:read"), m.listBusinessNodes)
+	g.POST("/business-systems", rbac.RequirePerm("cmdb:biz"), m.createBusinessNode)
+	g.PUT("/resources/:uid/business", rbac.RequirePerm("cmdb:biz"), m.assignResource)
+	g.GET("/changes", rbac.RequirePerm("cmdb:read"), m.listInventoryChanges)
+	g.POST("/changes/decide", rbac.RequirePerm("cmdb:confirm"), m.decideInventoryChanges)
+	g.POST("/import", rbac.RequirePerm("cmdb:write"), m.importInventory)
 	g.GET("/lookup", rbac.RequirePerm("cmdb:read"), m.lookup)
 	g.GET("/relations", rbac.RequirePerm("cmdb:read"), m.listRelations)
 	g.POST("/relations", rbac.RequirePerm("cmdb:write"), m.createRelation)
@@ -105,7 +117,7 @@ func (m *Module) lookup(c *gin.Context) {
 }
 
 func (m *Module) list(c *gin.Context) {
-	envs, err := environments(rbac.PrincipalFrom(c), c.Query("env"))
+	envs, err := requestEnvironments(c)
 	if err != nil {
 		httpx.Fail(c, err)
 		return
@@ -117,7 +129,7 @@ func (m *Module) list(c *gin.Context) {
 	}
 	status := c.Query("status")
 	switch status {
-	case "", "draft", "confirmed", "ignored":
+	case "", "draft", "confirmed", "ignored", "retired":
 	default:
 		httpx.Fail(c, httpx.Validation("invalid resource status"))
 		return
@@ -127,9 +139,14 @@ func (m *Module) list(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
+	labelKey, labelValue, hasValue := strings.Cut(c.Query("label"), "=")
+	if c.Query("label") != "" && (!hasValue || labelKey == "") {
+		httpx.Fail(c, httpx.Validation("label must be key=value"))
+		return
+	}
 	page := httpx.ParsePage(c)
 	items, total, err := resources(c.Request.Context(), m.db, page, envs, ip, status,
-		strings.TrimSpace(c.Query("q")), c.Query("type"), since)
+		strings.TrimSpace(c.Query("q")), c.Query("type"), since, c.Query("biz"), c.Query("team"), labelKey, labelValue)
 	if err != nil {
 		httpx.Fail(c, err)
 		return
