@@ -146,15 +146,19 @@ func Classify(binding Binding, input Input) (Record, InputDisposition, Counts, e
 		return Record{}, Unkeyed, counts, nil
 	}
 	r, status := normalizeEvent(binding, input, &counts)
+	return r, ledgerDisposition(status), counts, nil
+}
+
+func ledgerDisposition(status disposition) InputDisposition {
 	switch status {
 	case included:
-		return r, Admitted, counts, nil
+		return Admitted
 	case unusableScope:
-		return r, ScopeBlocked, counts, nil
+		return ScopeBlocked
 	case unsupportedShape:
-		return r, ShapeBlocked, counts, nil
+		return ShapeBlocked
 	default:
-		return Record{}, Unkeyed, counts, nil
+		return Unkeyed
 	}
 }
 
@@ -315,29 +319,37 @@ func normalizeEvent(binding Binding, input Input, counts *Counts) (Record, dispo
 		counts.Malformed++
 		return Record{}, skipped
 	}
-	if apiVersion == "" || kind == "" || level == "" || record.Key.Request.AuditID == "" || record.Key.Stage == "" ||
+	if apiVersion == "" || kind == "" || level == "" {
+		counts.Missing++
+		return Record{}, skipped
+	}
+	knownEvent := apiVersion == "audit.k8s.io/v1" && kind == "Event" && (level == "Metadata" || level == "Request" || level == "RequestResponse")
+	return classifyRecord(binding, input.Shape, input.Namespace, record, counts, knownEvent, target, response, user)
+}
+
+func classifyRecord(binding Binding, shape Shape, namespaceAttribution string, record Record, counts *Counts, knownEvent, target, response, user bool) (Record, disposition) {
+	if record.Key.Request.AuditID == "" || record.Key.Stage == "" ||
 		record.Verb == "" || record.RequestAt.IsZero() || record.StageAt.IsZero() || (binding.IncludeSubject && (!user || record.Subject == "")) {
 		counts.Missing++
 		return Record{}, skipped
 	}
-	if input.Shape == ListRequest || input.Shape == NonResource {
+	if shape == ListRequest || shape == NonResource {
 		counts.TargetNotApplicable++
 	}
 	if record.Key.Stage == RequestReceived {
 		counts.ResponseNotApplicable++
 		record.ResponseCode = 0
 	}
-	if apiVersion != "audit.k8s.io/v1" || kind != "Event" || (level != "Metadata" && level != "Request" && level != "RequestResponse") ||
-		!slices.Contains(binding.Stages, record.Key.Stage) {
+	if !knownEvent || !slices.Contains(binding.Stages, record.Key.Stage) {
 		counts.Unsupported++
 		return Record{}, skipped
 	}
 	record.Key.Request.Origin = binding.Origin
-	if input.Shape == ListRequest || input.Shape == NonResource || input.Shape == ClusterResource {
+	if shape == ListRequest || shape == NonResource || shape == ClusterResource {
 		counts.Unsupported++
 		return Record{Key: record.Key, RequestAt: record.RequestAt.UTC(), StageAt: record.StageAt.UTC()}, unsupportedShape
 	}
-	if input.Shape != NamespacedResource {
+	if shape != NamespacedResource {
 		counts.UnknownScope++
 		return Record{Key: record.Key, RequestAt: record.RequestAt.UTC(), StageAt: record.StageAt.UTC()}, unusableScope
 	}
@@ -346,7 +358,7 @@ func normalizeEvent(binding Binding, input Input, counts *Counts) (Record, dispo
 		counts.Missing++
 		return Record{Key: record.Key, RequestAt: record.RequestAt.UTC(), StageAt: record.StageAt.UTC()}, unusableScope
 	}
-	if !namespace.MatchString(input.Namespace) || input.Namespace != record.Target.Namespace {
+	if !namespace.MatchString(namespaceAttribution) || namespaceAttribution != record.Target.Namespace {
 		counts.UnknownScope++
 		return Record{Key: record.Key, RequestAt: record.RequestAt.UTC(), StageAt: record.StageAt.UTC()}, unusableScope
 	}
