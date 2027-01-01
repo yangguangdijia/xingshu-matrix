@@ -51,14 +51,6 @@
 | 权限与审计 | 用户、角色、部门与用户组；OIDC 单点登录与 LDAP；按环境限定数据范围；审批流；会话管理；完整审计日志 |
 | 平台设置 | 平台名称与品牌、系统邮件与自助找回密码、密码与登录安全策略、AI 模型管理 |
 
-### 工作负载事件与私有巡检（未合并、未发布）
-
-按 Deployment 查事件时，给 `ReadDeploymentEventTimeline` 传入集群、命名空间、名称、条数上限和鉴权函数。服务按控制器 UID 关联 ReplicaSet 与 Pod。`TruncatedSources` 表示上游读取不全，`ItemsTruncated` 表示输出被截断，两者都要看。
-
-私有巡检是另一条路径。通过 `RegisterPrivateInspectionReports` 提供委托鉴权和保留策略，再按 UTC 日期调用 `ScheduleDay`、`ReadDay`。结果仅对当前获准主体可见，空快照不能证明健康。中断交回队列；同日记录过期且无有效结果时，不把重复排程当成成功。收到 `ErrInspectionUnavailable` 不会延长保留期。
-
-需要可观测模块迁移 `0011_private_inspection_reports`。本分支未开启定时采集、模型或外发，也没有新增 HTTP 入口。
-
 ## 技术架构
 
 ```mermaid
@@ -89,6 +81,14 @@ flowchart LR
 | matrix-cluster-agent | 部署在成员集群中，主动连出并通过多路复用隧道代理 kube-apiserver 访问，支持 exec、日志跟随与 watch |
 | matrix-agent | 部署在 Linux 主机上，负责心跳、主机信息上报、命令执行与文件分发 |
 | 多副本 | 平台可水平扩展；集群隧道归属登记在数据库中，副本间通过 HMAC 签名的内部转发访问；后台任务通过数据库锁保证只执行一次 |
+
+### 工作负载事件与私有巡检（未合并、未发布）
+
+按 Deployment 查事件时，给 `ReadDeploymentEventTimeline` 传入集群、命名空间、名称、条数上限和鉴权函数。服务按控制器 UID 关联 ReplicaSet 与 Pod。`TruncatedSources` 表示上游读取不全，`ItemsTruncated` 表示输出被截断，两者都要看。
+
+私有巡检是另一条路径。通过 `RegisterPrivateInspectionReports` 提供委托鉴权和保留策略，再按 UTC 日期调用 `ScheduleDay`、`ReadDay`。结果仅对当前获准主体可见，空快照不能证明健康。中断交回队列；同日记录过期且无有效结果时，不把重复排程当成成功。收到 `ErrInspectionUnavailable` 不会延长保留期。
+
+需要可观测模块迁移 `0011_private_inspection_reports`。本分支未开启定时采集、模型或外发，也没有新增 HTTP 入口。
 
 ## 部署指南
 
