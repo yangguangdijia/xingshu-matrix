@@ -173,6 +173,12 @@ sudo bash deploy/baremetal/uninstall.sh /opt/xingshu-matrix   # 卸载
 | 通信安全 | Agent 隧道会话密钥校验；副本间转发 HMAC 签名并限制时间窗口；通知外发地址白名单 |
 | 失败关闭 | 权限、审批、模型或集群 API 不可用时操作明确失败，不伪造成功 |
 
+### 运维证据与工具回传（未合并、未发布）
+
+把日志、诊断结果等作为数据交给 `UntrustedEvidenceMessage`，指定来源和字节上限。`LimitOperationalJSON` 保留完整 JSON 值并返回截断标记。排查意见进入 `review_notes`，不拼入系统消息。截断后的证据不代表完整现场。
+
+工具结果或人工确认回传后，本轮只生成答复，不接受新的工具调用。后续动作需要用户发起明确的新请求，仍须通过原有授权和确认。未新增工具、模型连接或数据来源。
+
 ## 开发与构建
 
 ```bash
